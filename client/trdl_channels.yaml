@@ -4,4 +4,4 @@ groups:
       - name: alpha
         version: 0.14.1
       - name: stable
-        version: 0.13.0
+        version: 0.14.1
