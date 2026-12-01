@@ -132,7 +132,10 @@ func (repository *S3Repository) StageTarget(ctx context.Context, pathInsideTarge
 }
 
 func (repository *S3Repository) UpdateTimestamps(_ context.Context, systemClock util.Clock) error {
-	return NewTufRepoRotator(repository.TufRepo).Rotate(repository.logger, systemClock.Now())
+	accessor := newTufRepoRotatorAccessor(repository.TufStore, repository.TufRepo)
+	err := NewTufRepoRotator(accessor).Rotate(repository.logger, systemClock.Now())
+	repository.TufRepo = accessor.repo
+	return err
 }
 
 func (repository *S3Repository) CommitStaged(_ context.Context) error {
