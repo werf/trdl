@@ -1,5 +1,12 @@
 # Changelog
 
+### [0.14.2](https://www.github.com/werf/trdl/compare/v0.14.1...v0.14.2) (2026-12-02)
+
+
+### Miscellaneous Chores
+
+* **release:** cut 0.14.2 with upstream go-tuf ([#441](https://www.github.com/werf/trdl/issues/441)) ([1f80b5a](https://www.github.com/werf/trdl/commit/1f80b5a8045b721b4b03969cfa74c9617dba8fe1))
+
 ### [0.14.1](https://www.github.com/werf/trdl/compare/v0.14.0...v0.14.1) (2026-11-13)
 
 
