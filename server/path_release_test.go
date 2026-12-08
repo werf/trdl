@@ -108,7 +108,7 @@ func (suite *PathReleaseTaskSuite) SetupTest() {
 func (suite *PathReleaseTaskSuite) TestExistingReleaseIsRejected() {
 	suite.putConfigurationWithAbsentGitRepo()
 	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
-	suite.repository.On("IsCommitted").Return(true, nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
 
 	err := suite.runCapturedTask()
 	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
@@ -122,8 +122,9 @@ func (suite *PathReleaseTaskSuite) TestReleaseCommittedAfterRequestIsRejected() 
 	suite.handleRequest()
 
 	// Another release of the same tag commits after the request is accepted and before the task starts.
+	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
 	repositoryWithRelease := &MockedRepository{}
-	repositoryWithRelease.On("IsCommitted").Return(true, nil)
+	repositoryWithRelease.On("GetTimestampVersion").Return(int64(4), nil)
 	suite.mockedPublisher.Repository = repositoryWithRelease
 	suite.mockedPublisher.On("GetExistingReleases", repositoryWithRelease).Return([]string{"1.0.0", "1.0.1"}, nil)
 
@@ -135,13 +136,46 @@ func (suite *PathReleaseTaskSuite) TestReleaseCommittedAfterRequestIsRejected() 
 
 func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommit() {
 	suite.putConfigurationWithAbsentGitRepo()
+	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
 	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
-	suite.repository.On("IsCommitted").Return(false, nil)
-	suite.repository.On("CommitStaged").Return(nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+	suite.repository.On("CommitStaged").Return(nil).Once()
 
 	require.NoError(suite.T(), suite.runCapturedTask())
 	suite.mockedPublisher.AssertExpectations(suite.T())
 	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestReleaseCompletedBeforeInterruptedCommitIsRejected() {
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.req.Data = map[string]interface{}{fieldNameGitTag: "v1.0.0"}
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+
+	err := suite.runCapturedTask()
+	require.EqualError(suite.T(), err, `release "1.0.0" already exists: an existing release cannot be overwritten, release a new version instead`)
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestCommitReleaseRecordsReleaseBeforeCommitting() {
+	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+	suite.repository.On("CommitStaged").Return(errors.New("s3 is unavailable"))
+
+	err := commitRelease(suite.ctx, suite.storage, suite.repository, "1.0.2")
+	require.EqualError(suite.T(), err, "unable to commit new tuf repository state: s3 is unavailable")
+	require.Equal(suite.T(), pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1", "1.0.2"}}, suite.getPendingReleases())
+}
+
+func (suite *PathReleaseTaskSuite) TestCommitReleaseForgetsReleasesOfCompletedCommits() {
+	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.repository.On("GetTimestampVersion").Return(int64(4), nil)
+	suite.repository.On("CommitStaged").Return(nil)
+
+	require.NoError(suite.T(), commitRelease(suite.ctx, suite.storage, suite.repository, "1.0.2"))
+	require.Equal(suite.T(), pendingReleases{TimestampVersion: 4, Releases: []string{"1.0.2"}}, suite.getPendingReleases())
 }
 
 func (suite *PathReleaseTaskSuite) TestNewReleaseProceeds() {
@@ -169,6 +203,22 @@ func (suite *PathReleaseTaskSuite) putConfigurationWithAbsentGitRepo() {
 	cfg := completeConfiguration()
 	cfg.GitRepoUrl = filepath.Join(suite.T().TempDir(), "absent")
 	require.NoError(suite.T(), putConfiguration(suite.ctx, suite.storage, cfg))
+}
+
+func (suite *PathReleaseTaskSuite) putPendingReleases(pending pendingReleases) {
+	entry, err := logical.StorageEntryJSON(storageKeyPendingReleases, pending)
+	require.NoError(suite.T(), err)
+	require.NoError(suite.T(), suite.storage.Put(suite.ctx, entry))
+}
+
+func (suite *PathReleaseTaskSuite) getPendingReleases() pendingReleases {
+	entry, err := suite.storage.Get(suite.ctx, storageKeyPendingReleases)
+	require.NoError(suite.T(), err)
+	require.NotNil(suite.T(), entry)
+
+	var pending pendingReleases
+	require.NoError(suite.T(), entry.DecodeJSON(&pending))
+	return pending
 }
 
 func (suite *PathReleaseTaskSuite) runCapturedTask() error {

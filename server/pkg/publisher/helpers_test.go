@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/hashicorp/go-hclog"
@@ -110,4 +111,23 @@ func openTestRepository(filesystem Filesystem, privKeys TufRepoPrivKeys) *S3Repo
 	repository := newTestRepository(filesystem)
 	Expect(repository.SetPrivKeys(privKeys)).To(Succeed())
 	return repository
+}
+
+func newInterruptedCommitRepository(failingPath string) (*memoryFilesystem, TufRepoPrivKeys) {
+	GinkgoHelper()
+
+	ctx := context.Background()
+	filesystem := newMemoryFilesystem()
+
+	repository := newTestRepository(filesystem)
+	Expect(repository.GenPrivKeys()).To(Succeed())
+	Expect(repository.StageTarget(ctx, "releases/1.0.0/any-any/app", strings.NewReader("1.0.0\n"))).To(Succeed())
+	Expect(repository.CommitStaged(ctx)).To(Succeed())
+	privKeys := repository.GetPrivKeys()
+
+	interrupted := openTestRepository(&failingWriteFilesystem{Filesystem: filesystem, failingPaths: []string{failingPath}}, privKeys)
+	Expect(interrupted.StageTarget(ctx, "releases/1.0.1/any-any/app", strings.NewReader("1.0.1\n"))).To(Succeed())
+	Expect(interrupted.CommitStaged(ctx)).To(MatchError(ContainSubstring("injected failure")))
+
+	return filesystem, privKeys
 }

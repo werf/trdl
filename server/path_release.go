@@ -23,6 +23,7 @@ import (
 	"github.com/werf/trdl/server/pkg/elf_signing"
 	trdlGit "github.com/werf/trdl/server/pkg/git"
 	"github.com/werf/trdl/server/pkg/pgp"
+	"github.com/werf/trdl/server/pkg/publisher"
 	"github.com/werf/trdl/server/pkg/tasks_manager"
 	"github.com/werf/trdl/server/pkg/util"
 )
@@ -32,6 +33,15 @@ const (
 	fieldNameGitUsername = "git_username"
 	fieldNameGitPassword = "git_password"
 )
+
+const (
+	storageKeyPendingReleases = "pending_releases"
+)
+
+type pendingReleases struct {
+	TimestampVersion int64    `json:"timestamp_version"`
+	Releases         []string `json:"releases"`
+}
 
 func releasePath(b *Backend) *framework.Path {
 	return &framework.Path{
@@ -130,12 +140,12 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 		}
 
 		if lo.Contains(existingReleases, releaseName) {
-			committed, err := publisherRepository.IsCommitted(ctx)
+			pending, err := getPendingReleases(ctx, storage, publisherRepository)
 			if err != nil {
-				return fmt.Errorf("unable to check whether the TUF repository commit completed: %w", err)
+				return err
 			}
 
-			if committed {
+			if !lo.Contains(pending.Releases, releaseName) {
 				return fmt.Errorf("release %q already exists: an existing release cannot be overwritten, release a new version instead", releaseName)
 			}
 
@@ -252,8 +262,8 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 		logboek.Context(ctx).Default().LogF("Committing TUF repository state\n")
 		b.Logger().Debug("Committing TUF repository state")
 
-		if err := publisherRepository.CommitStaged(ctx); err != nil {
-			return fmt.Errorf("unable to commit new tuf repository state: %w", err)
+		if err := commitRelease(ctx, storage, publisherRepository, releaseName); err != nil {
+			return err
 		}
 
 		logboek.Context(ctx).Default().LogF("Task finished\n")
@@ -274,6 +284,63 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 			"task_uuid": taskUUID,
 		},
 	}, nil
+}
+
+// getPendingReleases returns the releases committed since the last completed commit. The TUF store writes
+// timestamp.json last and go-tuf commits only a snapshot.json covering the stored targets.json, so a completed
+// commit publishes every release targets.json lists: until the timestamp.json version changes, a pending release
+// listed by an interrupted commit has never been published.
+func getPendingReleases(ctx context.Context, storage logical.Storage, repository publisher.RepositoryInterface) (pendingReleases, error) {
+	timestampVersion, err := repository.GetTimestampVersion(ctx)
+	if err != nil {
+		return pendingReleases{}, fmt.Errorf("unable to get TUF repository timestamp version: %w", err)
+	}
+
+	entry, err := storage.Get(ctx, storageKeyPendingReleases)
+	if err != nil {
+		return pendingReleases{}, fmt.Errorf("unable to get %q from storage: %w", storageKeyPendingReleases, err)
+	}
+
+	if entry == nil {
+		return pendingReleases{TimestampVersion: timestampVersion}, nil
+	}
+
+	var pending pendingReleases
+	if err := entry.DecodeJSON(&pending); err != nil {
+		return pendingReleases{}, fmt.Errorf("unable to decode %q from storage: %w", storageKeyPendingReleases, err)
+	}
+
+	if pending.TimestampVersion != timestampVersion {
+		return pendingReleases{TimestampVersion: timestampVersion}, nil
+	}
+
+	return pending, nil
+}
+
+func commitRelease(ctx context.Context, storage logical.Storage, repository publisher.RepositoryInterface, releaseName string) error {
+	pending, err := getPendingReleases(ctx, storage, repository)
+	if err != nil {
+		return err
+	}
+
+	if !lo.Contains(pending.Releases, releaseName) {
+		pending.Releases = append(pending.Releases, releaseName)
+	}
+
+	entry, err := logical.StorageEntryJSON(storageKeyPendingReleases, pending)
+	if err != nil {
+		return fmt.Errorf("error creating storage json entry by key %q: %w", storageKeyPendingReleases, err)
+	}
+
+	if err := storage.Put(ctx, entry); err != nil {
+		return fmt.Errorf("unable to put %q into storage: %w", storageKeyPendingReleases, err)
+	}
+
+	if err := repository.CommitStaged(ctx); err != nil {
+		return fmt.Errorf("unable to commit new tuf repository state: %w", err)
+	}
+
+	return nil
 }
 
 func cloneGitRepositoryTag(ctx context.Context, url, gitTag, username, password string) (*git.Repository, error) {

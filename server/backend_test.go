@@ -78,9 +78,9 @@ type MockedRepository struct {
 
 var _ publisher.RepositoryInterface = (*MockedRepository)(nil)
 
-func (m *MockedRepository) IsCommitted(_ context.Context) (bool, error) {
+func (m *MockedRepository) GetTimestampVersion(_ context.Context) (int64, error) {
 	args := m.Called()
-	return args.Bool(0), args.Error(1)
+	return args.Get(0).(int64), args.Error(1)
 }
 
 func (m *MockedRepository) CommitStaged(_ context.Context) error {
