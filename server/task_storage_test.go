@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/hashicorp/vault/sdk/logical"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -63,7 +64,7 @@ func (suite *TaskStorageSuite) TestReleaseTaskDoesNotUseRequestStorage() {
 
 	suite.req.Path = "release"
 	suite.req.Data = map[string]interface{}{fieldNameGitTag: fieldGitTagValidValue}
-	suite.mockedPublisher.On("GetExistingReleases").Return([]string{}, nil)
+	suite.mockedPublisher.On("GetExistingReleases", mock.Anything).Return([]string{}, nil)
 
 	err := suite.runCapturedTask()
 	require.ErrorContains(suite.T(), err, "can't build artifacts")

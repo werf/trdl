@@ -48,6 +48,7 @@ func (m *MockedTasksManager) RunTask(_ context.Context, _ logical.Storage, _ fun
 type MockedPublisher struct {
 	mock.Mock
 	publisher.Interface
+	Repository publisher.RepositoryInterface
 }
 
 func (m *MockedPublisher) Paths() []*framework.Path {
@@ -62,12 +63,29 @@ func (m *MockedPublisher) PeriodicFunc(_ context.Context, _ *logical.Request) er
 
 func (m *MockedPublisher) GetRepository(_ context.Context, _ logical.Storage, _ publisher.RepositoryOptions) (publisher.RepositoryInterface, error) {
 	m.Called()
-	return nil, nil
+	return m.Repository, nil
 }
 
-func (m *MockedPublisher) GetExistingReleases(_ context.Context, _ publisher.RepositoryInterface) ([]string, error) {
-	args := m.Called()
+func (m *MockedPublisher) GetExistingReleases(_ context.Context, repository publisher.RepositoryInterface) ([]string, error) {
+	args := m.Called(repository)
 	return args.Get(0).([]string), args.Error(1)
+}
+
+type MockedRepository struct {
+	mock.Mock
+	publisher.RepositoryInterface
+}
+
+var _ publisher.RepositoryInterface = (*MockedRepository)(nil)
+
+func (m *MockedRepository) IsCommitted(_ context.Context) (bool, error) {
+	args := m.Called()
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *MockedRepository) CommitStaged(_ context.Context) error {
+	args := m.Called()
+	return args.Error(0)
 }
 
 type MockedBackendPeriodic struct {

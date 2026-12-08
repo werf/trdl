@@ -28,7 +28,8 @@ func (r *stageTargetFailRepository) GenPrivKeys() error                { return 
 func (r *stageTargetFailRepository) UpdateTimestamps(context.Context, util.Clock) error {
 	return nil
 }
-func (r *stageTargetFailRepository) CommitStaged(context.Context) error { return nil }
+func (r *stageTargetFailRepository) CommitStaged(context.Context) error        { return nil }
+func (r *stageTargetFailRepository) IsCommitted(context.Context) (bool, error) { return true, nil }
 func (r *stageTargetFailRepository) GetTargets(context.Context) ([]string, error) {
 	return nil, nil
 }

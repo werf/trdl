@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -180,6 +181,68 @@ func (store *NonAtomicTufStore) Commit(consistentSnapshot bool, versions map[str
 	store.stagedMeta = make(map[string]json.RawMessage)
 
 	return nil
+}
+
+// IsCommitted reports whether the stored manifests were written by a commit that completed, that is
+// timestamp.json refers to the stored snapshot.json and snapshot.json refers to the stored targets.json.
+// Commit writes the manifests one by one, so a commit that fails halfway leaves them out of step.
+func (store *NonAtomicTufStore) IsCommitted(ctx context.Context) (bool, error) {
+	stored := make(map[string][]byte)
+	for _, name := range []string{"targets.json", "snapshot.json", "timestamp.json"} {
+		exists, err := store.Filesystem.IsFileExist(ctx, name)
+		if err != nil {
+			return false, fmt.Errorf("error checking existence of %q: %w", name, err)
+		}
+
+		if !exists {
+			return false, nil
+		}
+
+		b, err := store.Filesystem.ReadFileBytes(ctx, name)
+		if err != nil {
+			return false, fmt.Errorf("error reading %q: %w", name, err)
+		}
+		stored[name] = b
+	}
+
+	timestamp := &data.Timestamp{}
+	if err := unmarshalSignedMeta(stored["timestamp.json"], timestamp); err != nil {
+		return false, fmt.Errorf("unable to parse %q: %w", "timestamp.json", err)
+	}
+
+	snapshotMeta, err := util.GenerateTimestampFileMeta(bytes.NewReader(stored["snapshot.json"]))
+	if err != nil {
+		return false, fmt.Errorf("unable to generate %q file meta: %w", "snapshot.json", err)
+	}
+
+	if util.TimestampFileMetaEqual(snapshotMeta, timestamp.Meta["snapshot.json"]) != nil {
+		return false, nil
+	}
+
+	snapshot := &data.Snapshot{}
+	if err := unmarshalSignedMeta(stored["snapshot.json"], snapshot); err != nil {
+		return false, fmt.Errorf("unable to parse %q: %w", "snapshot.json", err)
+	}
+
+	targetsMeta, err := util.GenerateSnapshotFileMeta(bytes.NewReader(stored["targets.json"]))
+	if err != nil {
+		return false, fmt.Errorf("unable to generate %q file meta: %w", "targets.json", err)
+	}
+
+	if util.SnapshotFileMetaEqual(targetsMeta, snapshot.Meta["targets.json"]) != nil {
+		return false, nil
+	}
+
+	return true, nil
+}
+
+func unmarshalSignedMeta(b []byte, role interface{}) error {
+	signed := &data.Signed{}
+	if err := json.Unmarshal(b, signed); err != nil {
+		return err
+	}
+
+	return json.Unmarshal(signed.Signed, role)
 }
 
 func (store *NonAtomicTufStore) FileIsStaged(filename string) bool {

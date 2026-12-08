@@ -151,6 +151,10 @@ func (repository *S3Repository) CommitStaged(_ context.Context) error {
 	return nil
 }
 
+func (repository *S3Repository) IsCommitted(ctx context.Context) (bool, error) {
+	return repository.TufStore.IsCommitted(ctx)
+}
+
 func (repository *S3Repository) GetTargets(ctx context.Context) ([]string, error) {
 	targetsMeta, err := repository.TufRepo.Targets()
 	if err != nil {

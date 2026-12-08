@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/hashicorp/vault/sdk/logical"
@@ -45,7 +46,6 @@ func (suite *PathReleaseCallbackSuite) TestBasic() {
 
 	suite.req.Data = map[string]interface{}{fieldNameGitTag: fieldGitTagValidValue}
 
-	suite.mockedPublisher.On("GetRepository").Return(nil)
 	suite.mockedTasksManager.On("RunTask").Return("UUID", nil)
 
 	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
@@ -73,7 +73,6 @@ func (suite *PathReleaseCallbackSuite) TestBusy() {
 
 	suite.req.Data = map[string]interface{}{fieldNameGitTag: fieldGitTagValidValue}
 
-	suite.mockedPublisher.On("GetRepository").Return(nil)
 	suite.mockedTasksManager.On("RunTask").Return("", tasks_manager.ErrBusy)
 
 	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
@@ -91,12 +90,15 @@ func TestBackendPathReleaseCallback(t *testing.T) {
 type PathReleaseTaskSuite struct {
 	CommonSuite
 	tasksManager *capturingTasksManager
+	repository   *MockedRepository
 }
 
 func (suite *PathReleaseTaskSuite) SetupTest() {
 	suite.CommonSuite.SetupTest()
 	suite.tasksManager = &capturingTasksManager{}
 	suite.backend.TasksManager = suite.tasksManager
+	suite.repository = &MockedRepository{}
+	suite.mockedPublisher.Repository = suite.repository
 	suite.mockedPublisher.On("GetRepository").Return(nil)
 	suite.req.Path = "release"
 	suite.req.Operation = logical.CreateOperation
@@ -104,40 +106,84 @@ func (suite *PathReleaseTaskSuite) SetupTest() {
 }
 
 func (suite *PathReleaseTaskSuite) TestExistingReleaseIsRejected() {
-	require.NoError(suite.T(), putConfiguration(suite.ctx, suite.storage, completeConfiguration()))
-	suite.mockedPublisher.On("GetExistingReleases").Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("IsCommitted").Return(true, nil)
 
 	err := suite.runCapturedTask()
 	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
 	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestReleaseCommittedAfterRequestIsRejected() {
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0"}, nil).Maybe()
+	suite.handleRequest()
+
+	// Another release of the same tag commits after the request is accepted and before the task starts.
+	repositoryWithRelease := &MockedRepository{}
+	repositoryWithRelease.On("IsCommitted").Return(true, nil)
+	suite.mockedPublisher.Repository = repositoryWithRelease
+	suite.mockedPublisher.On("GetExistingReleases", repositoryWithRelease).Return([]string{"1.0.0", "1.0.1"}, nil)
+
+	err := suite.runTask()
+	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	repositoryWithRelease.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommit() {
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("IsCommitted").Return(false, nil)
+	suite.repository.On("CommitStaged").Return(nil)
+
+	require.NoError(suite.T(), suite.runCapturedTask())
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
 }
 
 func (suite *PathReleaseTaskSuite) TestNewReleaseProceeds() {
 	cfg := completeConfiguration()
 	cfg.GitRepoUrl = initGitRepository(suite.T(), map[string]string{"README.md": ""}, fieldGitTagValidValue)
 	require.NoError(suite.T(), putConfiguration(suite.ctx, suite.storage, cfg))
-	suite.mockedPublisher.On("GetExistingReleases").Return([]string{"1.0.0", "1.0.2"}, nil)
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.2"}, nil)
 
 	err := suite.runCapturedTask()
 	require.ErrorContains(suite.T(), err, "signature verification failed")
 	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
 }
 
 func (suite *PathReleaseTaskSuite) TestExistingReleasesError() {
-	require.NoError(suite.T(), putConfiguration(suite.ctx, suite.storage, completeConfiguration()))
-	suite.mockedPublisher.On("GetExistingReleases").Return([]string(nil), errors.New("s3 is unavailable"))
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string(nil), errors.New("s3 is unavailable"))
 
 	err := suite.runCapturedTask()
 	require.EqualError(suite.T(), err, "unable to get existing releases: s3 is unavailable")
 	suite.mockedPublisher.AssertExpectations(suite.T())
 }
 
+func (suite *PathReleaseTaskSuite) putConfigurationWithAbsentGitRepo() {
+	cfg := completeConfiguration()
+	cfg.GitRepoUrl = filepath.Join(suite.T().TempDir(), "absent")
+	require.NoError(suite.T(), putConfiguration(suite.ctx, suite.storage, cfg))
+}
+
 func (suite *PathReleaseTaskSuite) runCapturedTask() error {
+	suite.handleRequest()
+	return suite.runTask()
+}
+
+func (suite *PathReleaseTaskSuite) handleRequest() {
 	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
 	require.NoError(suite.T(), err)
 	require.NotNil(suite.T(), resp)
 	require.NotNil(suite.T(), suite.tasksManager.task)
+}
 
+func (suite *PathReleaseTaskSuite) runTask() error {
 	return suite.tasksManager.task(logboek.NewContext(suite.ctx, logboek.DefaultLogger()), suite.storage)
 }
 
