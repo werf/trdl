@@ -91,6 +91,7 @@ type PathReleaseTaskSuite struct {
 	CommonSuite
 	tasksManager *capturingTasksManager
 	repository   *MockedRepository
+	location     repositoryLocation
 }
 
 func (suite *PathReleaseTaskSuite) SetupTest() {
@@ -98,6 +99,8 @@ func (suite *PathReleaseTaskSuite) SetupTest() {
 	suite.tasksManager = &capturingTasksManager{}
 	suite.backend.TasksManager = suite.tasksManager
 	suite.repository = &MockedRepository{}
+	cfg := completeConfiguration()
+	suite.location = repositoryLocation{S3Endpoint: cfg.S3Endpoint, S3BucketName: cfg.S3BucketName}
 	suite.mockedPublisher.Repository = suite.repository
 	suite.mockedPublisher.On("GetRepository").Return(nil)
 	suite.req.Path = "release"
@@ -122,9 +125,10 @@ func (suite *PathReleaseTaskSuite) TestReleaseCommittedAfterRequestIsRejected() 
 	suite.handleRequest()
 
 	// Another release of the same tag commits after the request is accepted and before the task starts.
-	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
 	repositoryWithRelease := &MockedRepository{}
 	repositoryWithRelease.On("GetTimestampVersion").Return(int64(4), nil)
+	repositoryWithRelease.On("GetPublishedTargetsVersion").Return(int64(2), true, nil)
 	suite.mockedPublisher.Repository = repositoryWithRelease
 	suite.mockedPublisher.On("GetExistingReleases", repositoryWithRelease).Return([]string{"1.0.0", "1.0.1"}, nil)
 
@@ -136,7 +140,7 @@ func (suite *PathReleaseTaskSuite) TestReleaseCommittedAfterRequestIsRejected() 
 
 func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommit() {
 	suite.putConfigurationWithAbsentGitRepo()
-	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
 	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
 	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
 	suite.repository.On("CommitStaged").Return(nil).Once()
@@ -146,9 +150,23 @@ func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommit
 	suite.repository.AssertExpectations(suite.T())
 }
 
+func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommitAfterTimestampOfOlderSnapshot() {
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	// timestamp.json moved on against a snapshot.json listing the targets.json written before the release.
+	suite.repository.On("GetTimestampVersion").Return(int64(4), nil)
+	suite.repository.On("GetPublishedTargetsVersion").Return(int64(1), true, nil)
+	suite.repository.On("CommitStaged").Return(nil).Once()
+
+	require.NoError(suite.T(), suite.runCapturedTask())
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
 func (suite *PathReleaseTaskSuite) TestReleaseCompletedBeforeInterruptedCommitIsRejected() {
 	suite.putConfigurationWithAbsentGitRepo()
-	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
 	suite.req.Data = map[string]interface{}{fieldNameGitTag: "v1.0.0"}
 	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
 	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
@@ -159,23 +177,88 @@ func (suite *PathReleaseTaskSuite) TestReleaseCompletedBeforeInterruptedCommitIs
 	suite.repository.AssertExpectations(suite.T())
 }
 
-func (suite *PathReleaseTaskSuite) TestCommitReleaseRecordsReleaseBeforeCommitting() {
-	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+func (suite *PathReleaseTaskSuite) TestReleasePublishedBeforeLaterRecordedReleaseIsRejected() {
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2, "1.0.2": 3}})
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(4), nil)
+	suite.repository.On("GetPublishedTargetsVersion").Return(int64(2), true, nil)
+
+	err := suite.runCapturedTask()
+	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestReleaseIsRejectedWhenPublishedSnapshotIsNoLongerStored() {
+	suite.putConfigurationWithAbsentGitRepo()
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(4), nil)
+	suite.repository.On("GetPublishedTargetsVersion").Return(int64(0), false, nil)
+
+	err := suite.runCapturedTask()
+	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestReleaseRecordedForAnotherBucketIsRejected() {
+	suite.putConfigurationWithAbsentGitRepo()
+	// The interrupted commit went to the bucket configured before, at the timestamp.json version this bucket has now.
+	otherLocation := repositoryLocation{S3Endpoint: suite.location.S3Endpoint, S3BucketName: "trdl-old"}
+	suite.putPendingReleases(pendingReleases{Repository: otherLocation, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
 	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+
+	err := suite.runCapturedTask()
+	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestCommitReleaseRecordsReleaseBeforeCommitting() {
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+	suite.repository.On("GetTargetsVersion").Return(int64(3), nil)
 	suite.repository.On("CommitStaged").Return(errors.New("s3 is unavailable"))
 
-	err := commitRelease(suite.ctx, suite.storage, suite.repository, "1.0.2")
+	err := commitRelease(suite.ctx, suite.storage, suite.repository, suite.location, "1.0.2")
 	require.EqualError(suite.T(), err, "unable to commit new tuf repository state: s3 is unavailable")
-	require.Equal(suite.T(), pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1", "1.0.2"}}, suite.getPendingReleases())
+	require.Equal(suite.T(), pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2, "1.0.2": 3}}, suite.getPendingReleases())
 }
 
 func (suite *PathReleaseTaskSuite) TestCommitReleaseForgetsReleasesOfCompletedCommits() {
-	suite.putPendingReleases(pendingReleases{TimestampVersion: 3, Releases: []string{"1.0.1"}})
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
 	suite.repository.On("GetTimestampVersion").Return(int64(4), nil)
+	suite.repository.On("GetPublishedTargetsVersion").Return(int64(2), true, nil)
+	suite.repository.On("GetTargetsVersion").Return(int64(3), nil)
 	suite.repository.On("CommitStaged").Return(nil)
 
-	require.NoError(suite.T(), commitRelease(suite.ctx, suite.storage, suite.repository, "1.0.2"))
-	require.Equal(suite.T(), pendingReleases{TimestampVersion: 4, Releases: []string{"1.0.2"}}, suite.getPendingReleases())
+	require.NoError(suite.T(), commitRelease(suite.ctx, suite.storage, suite.repository, suite.location, "1.0.2"))
+	require.Equal(suite.T(), pendingReleases{Repository: suite.location, TimestampVersion: 4, Releases: map[string]int64{"1.0.2": 3}}, suite.getPendingReleases())
+}
+
+func (suite *PathReleaseTaskSuite) TestCommitReleaseKeepsReleasesNotPublishedByTimestampOfOlderSnapshot() {
+	suite.putPendingReleases(pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.repository.On("GetTimestampVersion").Return(int64(4), nil)
+	suite.repository.On("GetPublishedTargetsVersion").Return(int64(1), true, nil)
+	suite.repository.On("GetTargetsVersion").Return(int64(3), nil)
+	suite.repository.On("CommitStaged").Return(nil)
+
+	require.NoError(suite.T(), commitRelease(suite.ctx, suite.storage, suite.repository, suite.location, "1.0.2"))
+	require.Equal(suite.T(), pendingReleases{Repository: suite.location, TimestampVersion: 4, Releases: map[string]int64{"1.0.1": 2, "1.0.2": 3}}, suite.getPendingReleases())
+}
+
+func (suite *PathReleaseTaskSuite) TestCommitReleaseForgetsReleasesOfAnotherBucket() {
+	otherLocation := repositoryLocation{S3Endpoint: suite.location.S3Endpoint, S3BucketName: "trdl-old"}
+	suite.putPendingReleases(pendingReleases{Repository: otherLocation, TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+	suite.repository.On("GetTargetsVersion").Return(int64(4), nil)
+	suite.repository.On("CommitStaged").Return(nil)
+
+	require.NoError(suite.T(), commitRelease(suite.ctx, suite.storage, suite.repository, suite.location, "1.0.2"))
+	require.Equal(suite.T(), pendingReleases{Repository: suite.location, TimestampVersion: 3, Releases: map[string]int64{"1.0.2": 4}}, suite.getPendingReleases())
 }
 
 func (suite *PathReleaseTaskSuite) TestNewReleaseProceeds() {

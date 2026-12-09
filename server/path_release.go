@@ -39,8 +39,15 @@ const (
 )
 
 type pendingReleases struct {
-	TimestampVersion int64    `json:"timestamp_version"`
-	Releases         []string `json:"releases"`
+	Repository       repositoryLocation `json:"repository"`
+	TimestampVersion int64              `json:"timestamp_version"`
+	// Releases maps each release to the version of targets.json written by its commit.
+	Releases map[string]int64 `json:"releases"`
+}
+
+type repositoryLocation struct {
+	S3Endpoint   string `json:"s3_endpoint"`
+	S3BucketName string `json:"s3_bucket_name"`
 }
 
 func releasePath(b *Backend) *framework.Path {
@@ -121,6 +128,7 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 	opts := cfg.RepositoryOptions()
 	opts.InitializeTUFKeys = true
 	opts.InitializePGPSigningKey = true
+	location := repositoryLocation{S3Endpoint: opts.S3Endpoint, S3BucketName: opts.S3BucketName}
 
 	taskUUID, err := b.TasksManager.RunTask(ctx, req.Storage, func(ctx context.Context, storage logical.Storage) error {
 		logboek.Context(ctx).Default().LogF("Started task\n")
@@ -140,12 +148,12 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 		}
 
 		if lo.Contains(existingReleases, releaseName) {
-			pending, err := getPendingReleases(ctx, storage, publisherRepository)
+			pending, err := getPendingReleases(ctx, storage, publisherRepository, location)
 			if err != nil {
 				return err
 			}
 
-			if !lo.Contains(pending.Releases, releaseName) {
+			if _, isPending := pending.Releases[releaseName]; !isPending {
 				return fmt.Errorf("release %q already exists: an existing release cannot be overwritten, release a new version instead", releaseName)
 			}
 
@@ -262,7 +270,7 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 		logboek.Context(ctx).Default().LogF("Committing TUF repository state\n")
 		b.Logger().Debug("Committing TUF repository state")
 
-		if err := commitRelease(ctx, storage, publisherRepository, releaseName); err != nil {
+		if err := commitRelease(ctx, storage, publisherRepository, location, releaseName); err != nil {
 			return err
 		}
 
@@ -286,15 +294,19 @@ func (b *Backend) pathRelease(ctx context.Context, req *logical.Request, fields 
 	}, nil
 }
 
-// getPendingReleases returns the releases committed since the last completed commit. The TUF store writes
-// timestamp.json last and go-tuf commits only a snapshot.json covering the stored targets.json, so a completed
-// commit publishes every release targets.json lists: until the timestamp.json version changes, a pending release
-// listed by an interrupted commit has never been published.
-func getPendingReleases(ctx context.Context, storage logical.Storage, repository publisher.RepositoryInterface) (pendingReleases, error) {
+// getPendingReleases returns the releases recorded for the repository whose commit has not been published yet. The
+// TUF store writes timestamp.json last, so no commit has completed while the stored timestamp.json version is the
+// recorded one. Once it changes, a release stays pending only while timestamp.json refers to a snapshot.json listing
+// an older targets.json than the one its commit writes, as a handle loaded before that commit stopped can leave it. If
+// that snapshot.json is no longer stored, the releases count as published: tasks open their handle when they start,
+// and go-tuf commits only a snapshot.json covering the targets.json of the handle.
+func getPendingReleases(ctx context.Context, storage logical.Storage, repository publisher.RepositoryInterface, location repositoryLocation) (pendingReleases, error) {
 	timestampVersion, err := repository.GetTimestampVersion(ctx)
 	if err != nil {
 		return pendingReleases{}, fmt.Errorf("unable to get TUF repository timestamp version: %w", err)
 	}
+
+	pending := pendingReleases{Repository: location, TimestampVersion: timestampVersion, Releases: map[string]int64{}}
 
 	entry, err := storage.Get(ctx, storageKeyPendingReleases)
 	if err != nil {
@@ -302,30 +314,51 @@ func getPendingReleases(ctx context.Context, storage logical.Storage, repository
 	}
 
 	if entry == nil {
-		return pendingReleases{TimestampVersion: timestampVersion}, nil
+		return pending, nil
 	}
 
-	var pending pendingReleases
-	if err := entry.DecodeJSON(&pending); err != nil {
+	var recorded pendingReleases
+	if err := entry.DecodeJSON(&recorded); err != nil {
 		return pendingReleases{}, fmt.Errorf("unable to decode %q from storage: %w", storageKeyPendingReleases, err)
 	}
 
-	if pending.TimestampVersion != timestampVersion {
-		return pendingReleases{TimestampVersion: timestampVersion}, nil
+	if recorded.Repository != location {
+		return pending, nil
 	}
+
+	if recorded.TimestampVersion == timestampVersion {
+		pending.Releases = lo.Assign(recorded.Releases)
+		return pending, nil
+	}
+
+	publishedTargetsVersion, isPublishedTargetsVersionKnown, err := repository.GetPublishedTargetsVersion(ctx)
+	if err != nil {
+		return pendingReleases{}, fmt.Errorf("unable to get TUF repository published targets version: %w", err)
+	}
+
+	if !isPublishedTargetsVersionKnown {
+		return pending, nil
+	}
+
+	pending.Releases = lo.PickBy(recorded.Releases, func(_ string, targetsVersion int64) bool {
+		return targetsVersion > publishedTargetsVersion
+	})
 
 	return pending, nil
 }
 
-func commitRelease(ctx context.Context, storage logical.Storage, repository publisher.RepositoryInterface, releaseName string) error {
-	pending, err := getPendingReleases(ctx, storage, repository)
+func commitRelease(ctx context.Context, storage logical.Storage, repository publisher.RepositoryInterface, location repositoryLocation, releaseName string) error {
+	pending, err := getPendingReleases(ctx, storage, repository, location)
 	if err != nil {
 		return err
 	}
 
-	if !lo.Contains(pending.Releases, releaseName) {
-		pending.Releases = append(pending.Releases, releaseName)
+	targetsVersion, err := repository.GetTargetsVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("unable to get TUF repository targets version: %w", err)
 	}
+
+	pending.Releases[releaseName] = targetsVersion
 
 	entry, err := logical.StorageEntryJSON(storageKeyPendingReleases, pending)
 	if err != nil {

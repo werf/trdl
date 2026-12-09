@@ -102,14 +102,15 @@ func (b *Backend) pathPublish(ctx context.Context, req *logical.Request, fields 
 	opts := cfg.RepositoryOptions()
 	opts.InitializeTUFKeys = true
 	opts.InitializePGPSigningKey = true
-	publisherRepository, err := b.Publisher.GetRepository(ctx, req.Storage, opts)
-	if err != nil {
-		return nil, fmt.Errorf("error getting publisher repository: %w", err)
-	}
 
 	taskUUID, err := b.TasksManager.RunTask(ctx, req.Storage, func(ctx context.Context, storage logical.Storage) error {
 		logboek.Context(ctx).Default().LogF("Started task\n")
 		b.Logger().Debug("Started task")
+
+		publisherRepository, err := b.Publisher.GetRepository(ctx, storage, opts)
+		if err != nil {
+			return fmt.Errorf("error getting publisher repository: %w", err)
+		}
 
 		logboek.Context(ctx).Default().LogF("Cloning git repo\n")
 		b.Logger().Debug("Cloning git repo")

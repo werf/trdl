@@ -58,21 +58,9 @@ func (b *Backend) Periodic(ctx context.Context, req *logical.Request) error {
 		b.Logger().Debug(fmt.Sprintf("Got configuration (err=%v):\n%s", err, cfgData))
 	}
 
-	opts := config.RepositoryOptions()
-	opts.InitializeTUFKeys = false
-	opts.InitializePGPSigningKey = true
-	publisherRepository, err := b.Publisher.GetRepository(ctx, req.Storage, opts)
-	if err == publisher.ErrUninitializedRepositoryKeys {
-		b.Logger().Info("Repository is not initialized: skipping periodic task")
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("error getting publisher repository: %w", err)
-	}
-
 	now := SystemClock.Now()
 	uuid, err := b.TasksManager.RunTask(ctx, req.Storage, func(ctx context.Context, storage logical.Storage) error {
-		err := b.periodicTask(ctx, storage, config, publisherRepository)
+		err := b.periodicTask(ctx, storage, config)
 		if err != nil {
 			b.Logger().Error(fmt.Sprintf("Periodic task failed: %s", err))
 		} else {
@@ -99,7 +87,20 @@ func (b *Backend) Periodic(ctx context.Context, req *logical.Request) error {
 	return nil
 }
 
-func (b *Backend) periodicTask(ctx context.Context, storage logical.Storage, _ *configuration, publisherRepository publisher.RepositoryInterface) error {
+func (b *Backend) periodicTask(ctx context.Context, storage logical.Storage, config *configuration) error {
+	opts := config.RepositoryOptions()
+	opts.InitializeTUFKeys = false
+	opts.InitializePGPSigningKey = true
+	publisherRepository, err := b.Publisher.GetRepository(ctx, storage, opts)
+	if err == publisher.ErrUninitializedRepositoryKeys {
+		logboek.Context(ctx).Default().LogF("Repository is not initialized: skipping periodic task\n")
+		b.Logger().Info("Repository is not initialized: skipping periodic task")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("error getting publisher repository: %w", err)
+	}
+
 	logboek.Context(ctx).Default().LogF("Started TUF repository keys rotation\n")
 	b.Logger().Debug("Started TUF repository keys rotation")
 

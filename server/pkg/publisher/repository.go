@@ -159,6 +159,20 @@ func (repository *S3Repository) GetTimestampVersion(_ context.Context) (int64, e
 	return version, nil
 }
 
+// GetTargetsVersion returns the version of targets.json including the staged targets: once a target is staged, it is
+// the version the next commit writes.
+func (repository *S3Repository) GetTargetsVersion(_ context.Context) (int64, error) {
+	version, err := repository.TufRepo.TargetsVersion()
+	if err != nil {
+		return 0, fmt.Errorf("unable to get TUF-repo targets version: %w", err)
+	}
+	return version, nil
+}
+
+func (repository *S3Repository) GetPublishedTargetsVersion(ctx context.Context) (int64, bool, error) {
+	return repository.TufStore.GetPublishedTargetsVersion(ctx)
+}
+
 func (repository *S3Repository) GetTargets(ctx context.Context) ([]string, error) {
 	targetsMeta, err := repository.TufRepo.Targets()
 	if err != nil {

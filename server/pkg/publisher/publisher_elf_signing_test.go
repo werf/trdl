@@ -33,6 +33,14 @@ func (r *stageTargetFailRepository) GetTimestampVersion(context.Context) (int64,
 	return 0, nil
 }
 
+func (r *stageTargetFailRepository) GetTargetsVersion(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (r *stageTargetFailRepository) GetPublishedTargetsVersion(context.Context) (int64, bool, error) {
+	return 0, true, nil
+}
+
 func (r *stageTargetFailRepository) GetTargets(context.Context) ([]string, error) {
 	return nil, nil
 }

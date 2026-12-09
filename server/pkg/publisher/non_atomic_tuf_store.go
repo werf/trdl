@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -187,6 +188,77 @@ func (store *NonAtomicTufStore) Commit(consistentSnapshot bool, versions map[str
 	store.stagedMeta = make(map[string]json.RawMessage)
 
 	return nil
+}
+
+// GetPublishedTargetsVersion returns the version of targets.json listed by the stored snapshot.json that the stored
+// timestamp.json refers to, or zero when no timestamp.json is stored yet. It reports false when timestamp.json refers
+// to a snapshot.json that is no longer stored, which a commit stopped after writing snapshot.json leaves behind.
+func (store *NonAtomicTufStore) GetPublishedTargetsVersion(ctx context.Context) (int64, bool, error) {
+	timestampData, isTimestampStored, err := store.readStoredMeta(ctx, "timestamp.json")
+	if err != nil {
+		return 0, false, err
+	}
+
+	if !isTimestampStored {
+		return 0, true, nil
+	}
+
+	snapshotData, isSnapshotStored, err := store.readStoredMeta(ctx, "snapshot.json")
+	if err != nil {
+		return 0, false, err
+	}
+
+	if !isSnapshotStored {
+		return 0, false, nil
+	}
+
+	timestamp := &data.Timestamp{}
+	if err := unmarshalSignedMeta(timestampData, timestamp); err != nil {
+		return 0, false, fmt.Errorf("unable to parse %q: %w", "timestamp.json", err)
+	}
+
+	snapshotMeta, err := util.GenerateTimestampFileMeta(bytes.NewReader(snapshotData))
+	if err != nil {
+		return 0, false, fmt.Errorf("unable to generate %q file meta: %w", "snapshot.json", err)
+	}
+
+	if util.TimestampFileMetaEqual(snapshotMeta, timestamp.Meta["snapshot.json"]) != nil {
+		return 0, false, nil
+	}
+
+	snapshot := &data.Snapshot{}
+	if err := unmarshalSignedMeta(snapshotData, snapshot); err != nil {
+		return 0, false, fmt.Errorf("unable to parse %q: %w", "snapshot.json", err)
+	}
+
+	return snapshot.Meta["targets.json"].Version, true, nil
+}
+
+func (store *NonAtomicTufStore) readStoredMeta(ctx context.Context, name string) ([]byte, bool, error) {
+	exists, err := store.Filesystem.IsFileExist(ctx, name)
+	if err != nil {
+		return nil, false, fmt.Errorf("error checking existence of %q: %w", name, err)
+	}
+
+	if !exists {
+		return nil, false, nil
+	}
+
+	b, err := store.Filesystem.ReadFileBytes(ctx, name)
+	if err != nil {
+		return nil, false, fmt.Errorf("error reading %q: %w", name, err)
+	}
+
+	return b, true, nil
+}
+
+func unmarshalSignedMeta(b []byte, role interface{}) error {
+	signed := &data.Signed{}
+	if err := json.Unmarshal(b, signed); err != nil {
+		return err
+	}
+
+	return json.Unmarshal(signed.Signed, role)
 }
 
 func (store *NonAtomicTufStore) FileIsStaged(filename string) bool {
