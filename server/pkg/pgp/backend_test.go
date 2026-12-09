@@ -130,6 +130,30 @@ func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpda
 	assert.Len(suite.T(), keys, 2)
 }
 
+func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_SameKeyUnderSameNameWithUnreadableEntry() {
+	data := dataTrustedPGPPublicKey1()
+	keyName := data[fieldNameTrustedPGPPublicKeyName].(string)
+	keyData := data[fieldNameTrustedPGPPublicKeyData].(string)
+	for name, value := range map[string]string{
+		keyName:      keyData,
+		"unreadable": "not a pgp public key",
+	} {
+		err := suite.storage.Put(suite.ctx, &logical.StorageEntry{
+			Key:   trustedPGPPublicKeyStorageKey(name),
+			Value: []byte(value),
+		})
+		assert.Nil(suite.T(), err)
+	}
+
+	suite.req.Path = "configure/trusted_pgp_public_key"
+	suite.req.Operation = logical.UpdateOperation
+
+	suite.req.Data = data
+	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Nil(suite.T(), resp)
+}
+
 func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_ReplaceWithKeyTrustedUnderAnotherName() {
 	suite.req.Path = "configure/trusted_pgp_public_key"
 	suite.req.Operation = logical.CreateOperation

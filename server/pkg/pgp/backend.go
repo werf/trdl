@@ -163,10 +163,13 @@ func findTrustedPGPPublicKeyNameWithSameEntity(ctx context.Context, storage logi
 	}
 
 	// Keys already trusted under this name are not new aliases, so rewriting an entry unchanged keeps working
-	// even if a duplicate of it was stored before duplicates were rejected.
+	// even if a duplicate of it was stored before duplicates were rejected or another entry cannot be read.
 	newEntities := lo.Reject(keyring, func(entity *openpgp.Entity, _ int) bool {
 		return keyringContainsEntity(currentKeyring, entity)
 	})
+	if len(newEntities) == 0 {
+		return "", nil
+	}
 
 	existingNames, err := storage.List(ctx, storageKeyPrefixTrustedPGPPublicKey)
 	if err != nil {
