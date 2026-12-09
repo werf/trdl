@@ -19,6 +19,9 @@ var (
 
 	//go:embed _fixtures/pgp_keys/pm_public.pgp
 	publicPGPKeyDataPM []byte
+
+	//go:embed _fixtures/pgp_keys/developer_and_tl_public.pgp
+	publicPGPKeyDataDeveloperAndTL []byte
 )
 
 var _ = Describe("VerifyTagSignatures and VerifyCommitSignatures", func() {
@@ -318,6 +321,14 @@ var _ = Describe("VerifyTagSignatures and VerifyCommitSignatures", func() {
 					requiredNumberOfVerifiedSignatures: 3,
 					expectedErrMsg:                     NewNotEnoughVerifiedPGPSignaturesError(1).Error(),
 				}),
+				Entry("with a trustedPGPPublicKey followed by a keyring containing it and requiredNumberOfVerifiedSignatures (2)", tableEntry{
+					trustedPGPPublicKeys:               []string{string(publicPGPKeyDataDeveloper), string(publicPGPKeyDataDeveloperAndTL)},
+					requiredNumberOfVerifiedSignatures: 2,
+				}),
+				Entry("with a keyring followed by a trustedPGPPublicKey it contains and requiredNumberOfVerifiedSignatures (2)", tableEntry{
+					trustedPGPPublicKeys:               []string{string(publicPGPKeyDataDeveloperAndTL), string(publicPGPKeyDataDeveloper)},
+					requiredNumberOfVerifiedSignatures: 2,
+				}),
 			)
 		})
 
@@ -364,6 +375,11 @@ var _ = Describe("VerifyTagSignatures and VerifyCommitSignatures", func() {
 				}),
 				Entry("with the same trustedPGPPublicKey added twice and requiredNumberOfVerifiedSignatures (2)", tableEntry{
 					trustedPGPPublicKeys:               []string{string(publicPGPKeyDataDeveloper), string(publicPGPKeyDataDeveloper)},
+					requiredNumberOfVerifiedSignatures: 2,
+					expectedErrMsg:                     NewNotEnoughVerifiedPGPSignaturesError(1).Error(),
+				}),
+				Entry("with a trustedPGPPublicKey also added within a keyring and requiredNumberOfVerifiedSignatures (2)", tableEntry{
+					trustedPGPPublicKeys:               []string{string(publicPGPKeyDataDeveloper), string(publicPGPKeyDataDeveloperAndTL)},
 					requiredNumberOfVerifiedSignatures: 2,
 					expectedErrMsg:                     NewNotEnoughVerifiedPGPSignaturesError(1).Error(),
 				}),
