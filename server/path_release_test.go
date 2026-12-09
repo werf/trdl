@@ -164,6 +164,22 @@ func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommit
 	suite.repository.AssertExpectations(suite.T())
 }
 
+func (suite *PathReleaseTaskSuite) TestReleaseOfInterruptedCommitCompletesCommitAfterEndpointGainsTrailingSlash() {
+	suite.putPendingReleases(suite.location, pendingReleases{TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	// /configure only adds a trailing slash to the endpoint, which still addresses the same bucket.
+	cfg := completeConfiguration()
+	cfg.GitRepoUrl = filepath.Join(suite.T().TempDir(), "absent")
+	cfg.S3Endpoint = suite.location.S3Endpoint + "/"
+	require.NoError(suite.T(), putConfiguration(suite.ctx, suite.storage, cfg))
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+	suite.repository.On("CommitStaged").Return(nil).Once()
+
+	require.NoError(suite.T(), suite.runCapturedTask())
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
 func (suite *PathReleaseTaskSuite) TestReleaseCompletedBeforeInterruptedCommitIsRejected() {
 	suite.putConfigurationWithAbsentGitRepo()
 	suite.putPendingReleases(suite.location, pendingReleases{TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
@@ -207,6 +223,20 @@ func (suite *PathReleaseTaskSuite) TestReleaseRecordedForAnotherBucketIsRejected
 	suite.putConfigurationWithAbsentGitRepo()
 	// The interrupted commit went to the bucket configured before, at the timestamp.json version this bucket has now.
 	otherLocation := repositoryLocation{S3Endpoint: suite.location.S3Endpoint, S3BucketName: "trdl-old"}
+	suite.putPendingReleases(otherLocation, pendingReleases{TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
+	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
+	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)
+
+	err := suite.runCapturedTask()
+	require.EqualError(suite.T(), err, `release "1.0.1" already exists: an existing release cannot be overwritten, release a new version instead`)
+	suite.mockedPublisher.AssertExpectations(suite.T())
+	suite.repository.AssertExpectations(suite.T())
+}
+
+func (suite *PathReleaseTaskSuite) TestReleaseRecordedForAnotherEndpointIsRejected() {
+	suite.putConfigurationWithAbsentGitRepo()
+	// The interrupted commit went to a bucket of the same name on the endpoint configured before.
+	otherLocation := repositoryLocation{S3Endpoint: "https://minio.example.com", S3BucketName: suite.location.S3BucketName}
 	suite.putPendingReleases(otherLocation, pendingReleases{TimestampVersion: 3, Releases: map[string]int64{"1.0.1": 2}})
 	suite.mockedPublisher.On("GetExistingReleases", suite.repository).Return([]string{"1.0.0", "1.0.1"}, nil)
 	suite.repository.On("GetTimestampVersion").Return(int64(3), nil)

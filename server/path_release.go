@@ -54,9 +54,11 @@ type repositoryLocation struct {
 
 // pendingReleasesStorageKey returns the storage key of the releases pending in the repository at the location, so
 // that a release in one repository leaves those pending in another in place. The location is hashed into a single key
-// segment, as the S3 endpoint is a URL.
+// segment, as the S3 endpoint is a URL. A trailing slash of the endpoint is ignored: the S3 client drops it when
+// joining the endpoint with the object path, so the endpoint addresses the same objects with and without it.
 func pendingReleasesStorageKey(location repositoryLocation) string {
-	sum := sha256.Sum256([]byte(strconv.Quote(location.S3Endpoint) + strconv.Quote(location.S3BucketName)))
+	s3Endpoint := strings.TrimSuffix(location.S3Endpoint, "/")
+	sum := sha256.Sum256([]byte(strconv.Quote(s3Endpoint) + strconv.Quote(location.S3BucketName)))
 	return storageKeyPrefixPendingReleases + hex.EncodeToString(sum[:])
 }
 
