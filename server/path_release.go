@@ -3,9 +3,12 @@ package server
 import (
 	"archive/tar"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/Masterminds/semver"
@@ -35,19 +38,26 @@ const (
 )
 
 const (
-	storageKeyPendingReleases = "pending_releases"
+	storageKeyPrefixPendingReleases = "pending_releases/"
 )
 
 type pendingReleases struct {
-	Repository       repositoryLocation `json:"repository"`
-	TimestampVersion int64              `json:"timestamp_version"`
+	TimestampVersion int64 `json:"timestamp_version"`
 	// Releases maps each release to the version of targets.json written by its commit.
 	Releases map[string]int64 `json:"releases"`
 }
 
 type repositoryLocation struct {
-	S3Endpoint   string `json:"s3_endpoint"`
-	S3BucketName string `json:"s3_bucket_name"`
+	S3Endpoint   string
+	S3BucketName string
+}
+
+// pendingReleasesStorageKey returns the storage key of the releases pending in the repository at the location, so
+// that a release in one repository leaves those pending in another in place. The location is hashed into a single key
+// segment, as the S3 endpoint is a URL.
+func pendingReleasesStorageKey(location repositoryLocation) string {
+	sum := sha256.Sum256([]byte(strconv.Quote(location.S3Endpoint) + strconv.Quote(location.S3BucketName)))
+	return storageKeyPrefixPendingReleases + hex.EncodeToString(sum[:])
 }
 
 func releasePath(b *Backend) *framework.Path {
@@ -306,11 +316,12 @@ func getPendingReleases(ctx context.Context, storage logical.Storage, repository
 		return pendingReleases{}, fmt.Errorf("unable to get TUF repository timestamp version: %w", err)
 	}
 
-	pending := pendingReleases{Repository: location, TimestampVersion: timestampVersion, Releases: map[string]int64{}}
+	pending := pendingReleases{TimestampVersion: timestampVersion, Releases: map[string]int64{}}
 
-	entry, err := storage.Get(ctx, storageKeyPendingReleases)
+	storageKey := pendingReleasesStorageKey(location)
+	entry, err := storage.Get(ctx, storageKey)
 	if err != nil {
-		return pendingReleases{}, fmt.Errorf("unable to get %q from storage: %w", storageKeyPendingReleases, err)
+		return pendingReleases{}, fmt.Errorf("unable to get %q from storage: %w", storageKey, err)
 	}
 
 	if entry == nil {
@@ -319,11 +330,7 @@ func getPendingReleases(ctx context.Context, storage logical.Storage, repository
 
 	var recorded pendingReleases
 	if err := entry.DecodeJSON(&recorded); err != nil {
-		return pendingReleases{}, fmt.Errorf("unable to decode %q from storage: %w", storageKeyPendingReleases, err)
-	}
-
-	if recorded.Repository != location {
-		return pending, nil
+		return pendingReleases{}, fmt.Errorf("unable to decode %q from storage: %w", storageKey, err)
 	}
 
 	if recorded.TimestampVersion == timestampVersion {
@@ -360,13 +367,14 @@ func commitRelease(ctx context.Context, storage logical.Storage, repository publ
 
 	pending.Releases[releaseName] = targetsVersion
 
-	entry, err := logical.StorageEntryJSON(storageKeyPendingReleases, pending)
+	storageKey := pendingReleasesStorageKey(location)
+	entry, err := logical.StorageEntryJSON(storageKey, pending)
 	if err != nil {
-		return fmt.Errorf("error creating storage json entry by key %q: %w", storageKeyPendingReleases, err)
+		return fmt.Errorf("error creating storage json entry by key %q: %w", storageKey, err)
 	}
 
 	if err := storage.Put(ctx, entry); err != nil {
-		return fmt.Errorf("unable to put %q into storage: %w", storageKeyPendingReleases, err)
+		return fmt.Errorf("unable to put %q into storage: %w", storageKey, err)
 	}
 
 	if err := repository.CommitStaged(ctx); err != nil {
