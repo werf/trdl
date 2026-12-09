@@ -30,5 +30,8 @@ type RepositoryInterface interface {
 	UpdateTimestamps(ctx context.Context, systemClock util.Clock) error
 	StageTarget(ctx context.Context, pathInsideTargets string, data io.Reader) error
 	CommitStaged(ctx context.Context) error
+	GetTimestampVersion(ctx context.Context) (int64, error)
+	GetTargetsVersion(ctx context.Context) (int64, error)
+	GetPublishedTargetsVersion(ctx context.Context) (int64, bool, error)
 	GetTargets(ctx context.Context) ([]string, error)
 }

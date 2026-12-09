@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/werf/trdl/server/pkg/config"
 	"github.com/werf/trdl/server/pkg/publisher"
 	"github.com/werf/trdl/server/pkg/tasks_manager"
+	"github.com/werf/trdl/server/pkg/util"
 )
 
 var (
@@ -48,6 +50,7 @@ func (m *MockedTasksManager) RunTask(_ context.Context, _ logical.Storage, _ fun
 type MockedPublisher struct {
 	mock.Mock
 	publisher.Interface
+	Repository publisher.RepositoryInterface
 }
 
 func (m *MockedPublisher) Paths() []*framework.Path {
@@ -61,8 +64,55 @@ func (m *MockedPublisher) PeriodicFunc(_ context.Context, _ *logical.Request) er
 }
 
 func (m *MockedPublisher) GetRepository(_ context.Context, _ logical.Storage, _ publisher.RepositoryOptions) (publisher.RepositoryInterface, error) {
-	m.Called()
-	return nil, nil
+	args := m.Called()
+	return m.Repository, args.Error(0)
+}
+
+func (m *MockedPublisher) GetExistingReleases(_ context.Context, repository publisher.RepositoryInterface) ([]string, error) {
+	args := m.Called(repository)
+	return args.Get(0).([]string), args.Error(1)
+}
+
+func (m *MockedPublisher) RotateRepositoryKeys(_ context.Context, _ logical.Storage, repository publisher.RepositoryInterface, _ util.Clock) error {
+	args := m.Called(repository)
+	return args.Error(0)
+}
+
+func (m *MockedPublisher) UpdateTimestamps(_ context.Context, _ logical.Storage, repository publisher.RepositoryInterface, _ util.Clock) error {
+	args := m.Called(repository)
+	return args.Error(0)
+}
+
+func (m *MockedPublisher) StageChannelsConfig(_ context.Context, repository publisher.RepositoryInterface, trdlChannelsConfig *config.TrdlChannels) error {
+	args := m.Called(repository, trdlChannelsConfig)
+	return args.Error(0)
+}
+
+type MockedRepository struct {
+	mock.Mock
+	publisher.RepositoryInterface
+}
+
+var _ publisher.RepositoryInterface = (*MockedRepository)(nil)
+
+func (m *MockedRepository) GetTimestampVersion(_ context.Context) (int64, error) {
+	args := m.Called()
+	return args.Get(0).(int64), args.Error(1)
+}
+
+func (m *MockedRepository) GetTargetsVersion(_ context.Context) (int64, error) {
+	args := m.Called()
+	return args.Get(0).(int64), args.Error(1)
+}
+
+func (m *MockedRepository) GetPublishedTargetsVersion(_ context.Context) (int64, bool, error) {
+	args := m.Called()
+	return args.Get(0).(int64), args.Bool(1), args.Error(2)
+}
+
+func (m *MockedRepository) CommitStaged(_ context.Context) error {
+	args := m.Called()
+	return args.Error(0)
 }
 
 type MockedBackendPeriodic struct {

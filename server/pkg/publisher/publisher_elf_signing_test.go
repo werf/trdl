@@ -29,6 +29,18 @@ func (r *stageTargetFailRepository) UpdateTimestamps(context.Context, util.Clock
 	return nil
 }
 func (r *stageTargetFailRepository) CommitStaged(context.Context) error { return nil }
+func (r *stageTargetFailRepository) GetTimestampVersion(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (r *stageTargetFailRepository) GetTargetsVersion(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (r *stageTargetFailRepository) GetPublishedTargetsVersion(context.Context) (int64, bool, error) {
+	return 0, true, nil
+}
+
 func (r *stageTargetFailRepository) GetTargets(context.Context) ([]string, error) {
 	return nil, nil
 }
