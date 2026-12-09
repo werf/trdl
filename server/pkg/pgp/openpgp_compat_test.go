@@ -42,16 +42,17 @@ func TestLegacyOpenPGPArtifactsRemainUsable(t *testing.T) {
 	})
 
 	t.Run("armored gpg signature verifies against the legacy public key", func(t *testing.T) {
-		remainingKeys, remainingRequired, err := VerifyPGPSignatures(
+		verifiedSigners, remainingRequired, err := VerifyPGPSignatures(
 			[]string{string(armoredSignature)},
 			func() (io.Reader, error) { return bytes.NewReader(signedData), nil },
 			[]string{string(publicKey)},
+			nil,
 			1,
 			nil,
 		)
 		require.NoError(t, err)
 		require.Zero(t, remainingRequired)
-		require.Len(t, remainingKeys, 1)
+		require.Equal(t, []string{legacyKeyFingerprint}, verifiedSigners)
 	})
 
 	t.Run("binary signature produced by a previous release still verifies", func(t *testing.T) {

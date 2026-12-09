@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/hashicorp/vault/sdk/framework"
 	"github.com/hashicorp/vault/sdk/logical"
+	"github.com/samber/lo"
 
 	"github.com/werf/trdl/server/pkg/util"
 )
@@ -95,6 +97,12 @@ func pathConfigureTrustedPGPPublicKeyCreateOrUpdate(ctx context.Context, req *lo
 		return nil, err
 	}
 
+	if existingName, err := findTrustedPGPPublicKeyNameWithSameEntity(ctx, req.Storage, name, key); err != nil {
+		return nil, fmt.Errorf("check whether pgp public key is already trusted: %w", err)
+	} else if existingName != "" {
+		return logical.ErrorResponse("PGP public key is already trusted under the name %q", existingName), nil
+	}
+
 	if err := req.Storage.Put(ctx, &logical.StorageEntry{
 		Key:   trustedPGPPublicKeyStorageKey(name),
 		Value: []byte(key),
@@ -141,6 +149,73 @@ func pathConfigureTrustedPGPPublicKeyDelete(ctx context.Context, req *logical.Re
 	}
 
 	return nil, nil
+}
+
+func findTrustedPGPPublicKeyNameWithSameEntity(ctx context.Context, storage logical.Storage, name, key string) (string, error) {
+	keyring, err := openpgp.ReadArmoredKeyRing(strings.NewReader(key))
+	if err != nil {
+		return "", fmt.Errorf("read pgp public key: %w", err)
+	}
+
+	currentKeyring, err := getTrustedPGPPublicKeyring(ctx, storage, name)
+	if err != nil {
+		return "", err
+	}
+
+	// Keys already trusted under this name are not new aliases, so rewriting an entry unchanged keeps working
+	// even if a duplicate of it was stored before duplicates were rejected or another entry cannot be read.
+	newEntities := lo.Reject(keyring, func(entity *openpgp.Entity, _ int) bool {
+		return keyringContainsEntity(currentKeyring, entity)
+	})
+	if len(newEntities) == 0 {
+		return "", nil
+	}
+
+	existingNames, err := storage.List(ctx, storageKeyPrefixTrustedPGPPublicKey)
+	if err != nil {
+		return "", fmt.Errorf("list %q in storage: %w", storageKeyPrefixTrustedPGPPublicKey, err)
+	}
+
+	for _, existingName := range existingNames {
+		if existingName == name {
+			continue
+		}
+
+		existingKeyring, err := getTrustedPGPPublicKeyring(ctx, storage, existingName)
+		if err != nil {
+			return "", err
+		}
+
+		if lo.ContainsBy(newEntities, func(entity *openpgp.Entity) bool { return keyringContainsEntity(existingKeyring, entity) }) {
+			return existingName, nil
+		}
+	}
+
+	return "", nil
+}
+
+func getTrustedPGPPublicKeyring(ctx context.Context, storage logical.Storage, name string) (openpgp.EntityList, error) {
+	e, err := storage.Get(ctx, trustedPGPPublicKeyStorageKey(name))
+	if err != nil {
+		return nil, fmt.Errorf("get trusted pgp public key %q from storage: %w", name, err)
+	}
+
+	if e == nil {
+		return nil, nil
+	}
+
+	keyring, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(e.Value))
+	if err != nil {
+		return nil, fmt.Errorf("read trusted pgp public key %q: %w", name, err)
+	}
+
+	return keyring, nil
+}
+
+func keyringContainsEntity(keyring openpgp.EntityList, entity *openpgp.Entity) bool {
+	return lo.ContainsBy(keyring, func(e *openpgp.Entity) bool {
+		return bytes.Equal(e.PrimaryKey.Fingerprint, entity.PrimaryKey.Fingerprint)
+	})
 }
 
 func IsValidGPGPublicKey(key string) error {

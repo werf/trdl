@@ -47,13 +47,14 @@ func VerifyTagSignatures(repo *git.Repository, tagName string, trustedPGPPublicK
 		return fmt.Errorf("unable to get tag object: %w", err)
 	}
 
+	var verifiedSigners []string
 	if to.PGPSignature != "" {
 		encoded := &plumbing.MemoryObject{}
 		if err := to.EncodeWithoutSignature(encoded); err != nil {
 			return fmt.Errorf("unable to encode tag object: %w", err)
 		}
 
-		trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, err = pgp.VerifyPGPSignatures([]string{to.PGPSignature}, func() (io.Reader, error) { return encoded.Reader() }, trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, logger)
+		verifiedSigners, requiredNumberOfVerifiedSignatures, err = pgp.VerifyPGPSignatures([]string{to.PGPSignature}, func() (io.Reader, error) { return encoded.Reader() }, trustedPGPPublicKeys, verifiedSigners, requiredNumberOfVerifiedSignatures, logger)
 		if err != nil {
 			return err
 		}
@@ -63,7 +64,7 @@ func VerifyTagSignatures(repo *git.Repository, tagName string, trustedPGPPublicK
 		return nil
 	}
 
-	return verifyObjectSignatures(repo, to.Hash.String(), trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, logger)
+	return verifyObjectSignatures(repo, to.Hash.String(), trustedPGPPublicKeys, verifiedSigners, requiredNumberOfVerifiedSignatures, logger)
 }
 
 func VerifyCommitSignatures(repo *git.Repository, commit string, trustedPGPPublicKeys []string, requiredNumberOfVerifiedSignatures int, logger hclog.Logger) error {
@@ -72,13 +73,14 @@ func VerifyCommitSignatures(repo *git.Repository, commit string, trustedPGPPubli
 		return fmt.Errorf("unable to get commit %q: %w", commit, err)
 	}
 
+	var verifiedSigners []string
 	if co.PGPSignature != "" {
 		encoded := &plumbing.MemoryObject{}
 		if err := co.EncodeWithoutSignature(encoded); err != nil {
 			return err
 		}
 
-		trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, err = pgp.VerifyPGPSignatures([]string{co.PGPSignature}, func() (io.Reader, error) { return encoded.Reader() }, trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, logger)
+		verifiedSigners, requiredNumberOfVerifiedSignatures, err = pgp.VerifyPGPSignatures([]string{co.PGPSignature}, func() (io.Reader, error) { return encoded.Reader() }, trustedPGPPublicKeys, verifiedSigners, requiredNumberOfVerifiedSignatures, logger)
 		if err != nil {
 			return err
 		}
@@ -88,10 +90,10 @@ func VerifyCommitSignatures(repo *git.Repository, commit string, trustedPGPPubli
 		return nil
 	}
 
-	return verifyObjectSignatures(repo, commit, trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, logger)
+	return verifyObjectSignatures(repo, commit, trustedPGPPublicKeys, verifiedSigners, requiredNumberOfVerifiedSignatures, logger)
 }
 
-func verifyObjectSignatures(repo *git.Repository, objectID string, trustedPGPPublicKeys []string, requiredNumberOfVerifiedSignatures int, logger hclog.Logger) error {
+func verifyObjectSignatures(repo *git.Repository, objectID string, trustedPGPPublicKeys, verifiedSigners []string, requiredNumberOfVerifiedSignatures int, logger hclog.Logger) error {
 	signatures, err := objectSignaturesFromNotes(repo, objectID)
 	if err != nil {
 		if errors.Is(err, plumbing.ErrObjectNotFound) {
@@ -113,7 +115,7 @@ func verifyObjectSignatures(repo *git.Repository, objectID string, trustedPGPPub
 		return NewNotEnoughVerifiedPGPSignaturesError(requiredNumberOfVerifiedSignatures)
 	}
 
-	_, requiredNumberOfVerifiedSignatures, err = pgp.VerifyPGPSignatures(signatures, func() (io.Reader, error) { return strings.NewReader(objectID), nil }, trustedPGPPublicKeys, requiredNumberOfVerifiedSignatures, logger)
+	_, requiredNumberOfVerifiedSignatures, err = pgp.VerifyPGPSignatures(signatures, func() (io.Reader, error) { return strings.NewReader(objectID), nil }, trustedPGPPublicKeys, verifiedSigners, requiredNumberOfVerifiedSignatures, logger)
 	if err != nil {
 		return err
 	}

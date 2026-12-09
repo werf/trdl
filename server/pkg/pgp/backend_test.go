@@ -60,6 +60,131 @@ func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpda
 	}
 }
 
+func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_SameKeyUnderAnotherName() {
+	suite.req.Path = "configure/trusted_pgp_public_key"
+	suite.req.Operation = logical.CreateOperation
+
+	suite.req.Data = dataTrustedPGPPublicKey1()
+	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Nil(suite.T(), resp)
+
+	data := dataTrustedPGPPublicKey1()
+	existingKeyName := data[fieldNameTrustedPGPPublicKeyName].(string)
+	data[fieldNameTrustedPGPPublicKeyName] = existingKeyName + "_copy"
+	suite.req.Data = data
+	resp, err = suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Equal(suite.T(), logical.ErrorResponse("PGP public key is already trusted under the name %q", existingKeyName), resp)
+
+	keys, err := GetTrustedPGPPublicKeys(suite.ctx, suite.storage)
+	assert.Nil(suite.T(), err)
+	assert.Len(suite.T(), keys, 1)
+}
+
+func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_SameKeyUnderSameName() {
+	suite.req.Path = "configure/trusted_pgp_public_key"
+	suite.req.Operation = logical.CreateOperation
+
+	for range 2 {
+		suite.req.Data = dataTrustedPGPPublicKey1()
+		resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+		assert.Nil(suite.T(), err)
+		assert.Nil(suite.T(), resp)
+	}
+
+	keys, err := GetTrustedPGPPublicKeys(suite.ctx, suite.storage)
+	assert.Nil(suite.T(), err)
+	assert.Len(suite.T(), keys, 1)
+}
+
+func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_SameKeyUnderSameNameWithStoredDuplicate() {
+	data := dataTrustedPGPPublicKey1()
+	keyName := data[fieldNameTrustedPGPPublicKeyName].(string)
+	keyData := data[fieldNameTrustedPGPPublicKeyData].(string)
+	for _, name := range []string{keyName, keyName + "_copy"} {
+		err := suite.storage.Put(suite.ctx, &logical.StorageEntry{
+			Key:   trustedPGPPublicKeyStorageKey(name),
+			Value: []byte(keyData),
+		})
+		assert.Nil(suite.T(), err)
+	}
+
+	suite.req.Path = "configure/trusted_pgp_public_key"
+	suite.req.Operation = logical.UpdateOperation
+
+	suite.req.Data = data
+	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Nil(suite.T(), resp)
+
+	data = dataTrustedPGPPublicKey1()
+	data[fieldNameTrustedPGPPublicKeyName] = keyName + "_another_copy"
+	suite.req.Data = data
+	resp, err = suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Equal(suite.T(), logical.ErrorResponse("PGP public key is already trusted under the name %q", keyName), resp)
+
+	keys, err := GetTrustedPGPPublicKeys(suite.ctx, suite.storage)
+	assert.Nil(suite.T(), err)
+	assert.Len(suite.T(), keys, 2)
+}
+
+func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_SameKeyUnderSameNameWithUnreadableEntry() {
+	data := dataTrustedPGPPublicKey1()
+	keyName := data[fieldNameTrustedPGPPublicKeyName].(string)
+	keyData := data[fieldNameTrustedPGPPublicKeyData].(string)
+	for name, value := range map[string]string{
+		keyName:      keyData,
+		"unreadable": "not a pgp public key",
+	} {
+		err := suite.storage.Put(suite.ctx, &logical.StorageEntry{
+			Key:   trustedPGPPublicKeyStorageKey(name),
+			Value: []byte(value),
+		})
+		assert.Nil(suite.T(), err)
+	}
+
+	suite.req.Path = "configure/trusted_pgp_public_key"
+	suite.req.Operation = logical.UpdateOperation
+
+	suite.req.Data = data
+	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Nil(suite.T(), resp)
+}
+
+func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_ReplaceWithKeyTrustedUnderAnotherName() {
+	suite.req.Path = "configure/trusted_pgp_public_key"
+	suite.req.Operation = logical.CreateOperation
+
+	for _, reqDataKey := range []map[string]interface{}{
+		dataTrustedPGPPublicKey1(),
+		dataTrustedPGPPublicKey2(),
+	} {
+		suite.req.Data = reqDataKey
+		resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+		assert.Nil(suite.T(), err)
+		assert.Nil(suite.T(), resp)
+	}
+
+	data := dataTrustedPGPPublicKey2()
+	otherKeyName := data[fieldNameTrustedPGPPublicKeyName].(string)
+	data[fieldNameTrustedPGPPublicKeyName] = dataTrustedPGPPublicKey1()[fieldNameTrustedPGPPublicKeyName]
+	suite.req.Operation = logical.UpdateOperation
+	suite.req.Data = data
+	resp, err := suite.backend.HandleRequest(suite.ctx, suite.req)
+	assert.Nil(suite.T(), err)
+	assert.Equal(suite.T(), logical.ErrorResponse("PGP public key is already trusted under the name %q", otherKeyName), resp)
+
+	keys, err := GetTrustedPGPPublicKeys(suite.ctx, suite.storage)
+	assert.Nil(suite.T(), err)
+	assert.ElementsMatch(suite.T(), []string{
+		dataTrustedPGPPublicKey1()[fieldNameTrustedPGPPublicKeyData].(string),
+		dataTrustedPGPPublicKey2()[fieldNameTrustedPGPPublicKeyData].(string),
+	}, keys)
+}
+
 func (suite *pathConfigureTrustedPGPPublicKeyCallbacksSuite) TestKeyCreateOrUpdate_RequiredFields() {
 	suite.req.Path = "configure/trusted_pgp_public_key"
 	suite.req.Operation = logical.CreateOperation
