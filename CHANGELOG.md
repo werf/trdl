@@ -1,5 +1,12 @@
 # Changelog
 
+### [0.14.3](https://www.github.com/werf/trdl/compare/v0.14.2...v0.14.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **server:** stop a duplicated trusted PGP key from faking a quorum ([#439](https://www.github.com/werf/trdl/issues/439)) ([b84c1c8](https://www.github.com/werf/trdl/commit/b84c1c8e7f4b4c04f278d209aedfd6fd2d22fca4))
+
 ### [0.14.2](https://www.github.com/werf/trdl/compare/v0.14.1...v0.14.2) (2026-12-02)
 
 
