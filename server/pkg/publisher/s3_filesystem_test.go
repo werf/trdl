@@ -55,6 +55,18 @@ var _ = Describe("S3Filesystem", func() {
 		expectRequestsAcceptedByS3CompatibleStorages()
 	})
 
+	It("should not duplicate data when a streamed read retries a response body that broke off", func() {
+		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+		fake.interruptedGets = 1
+
+		var buf bytes.Buffer
+		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", &buf)).To(Succeed())
+
+		Expect(buf.String()).To(Equal("abcdef"))
+		Expect(fake.Requests()).To(HaveLen(2), "the downloader retries the broken body")
+		expectRequestsAcceptedByS3CompatibleStorages()
+	})
+
 	DescribeTable("should upload a stream that cannot seek with requests S3-compatible storages accept",
 		func(size, expectedParts int) {
 			data := make([]byte, size)

@@ -134,27 +134,30 @@ func (fs *S3Filesystem) ReadFile(ctx context.Context, path string, writerAt io.W
 	return nil
 }
 
-// Use this writer only when Concurrency is set to 1
+// sequentialWriterAt requires a downloader with Concurrency 1. When the downloader retries a part whose body broke
+// off, it writes the part again from its start; the bytes Writer already received are skipped.
 type sequentialWriterAt struct {
-	Writer io.Writer
+	Writer  io.Writer
+	written int64
 }
 
-func (fw sequentialWriterAt) WriteAt(p []byte, offset int64) (int, error) {
-	// ignore 'offset' because we forced sequential downloads
+func (w *sequentialWriterAt) WriteAt(p []byte, offset int64) (int, error) {
+	if offset > w.written {
+		return 0, fmt.Errorf("write at offset %d after %d written bytes: writes must be sequential", offset, w.written)
+	}
 
-	n, err := fw.Writer.Write(p)
+	skip := min(w.written-offset, int64(len(p)))
+	n, err := w.Writer.Write(p[skip:])
+	w.written += int64(n)
 
-	// DEBUG
-	// fs.logger.Debug(fmt.Sprintf("-- sequentialWriterAt.WriteAt(%p, %d) -> %d, %v", p, offset, n, err))
-
-	return n, err
+	return int(skip) + n, err
 }
 
 func (fs *S3Filesystem) ReadFileStream(ctx context.Context, path string, writer io.Writer) error {
 	downloader := manager.NewDownloader(fs.Client, func(d *manager.Downloader) {
 		d.Concurrency = 1
 	})
-	writerAt := sequentialWriterAt{Writer: writer}
+	writerAt := &sequentialWriterAt{Writer: writer}
 
 	numBytes, err := downloader.Download(ctx, writerAt,
 		&s3.GetObjectInput{
