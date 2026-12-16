@@ -117,14 +117,30 @@ func (fs *S3Filesystem) IsFileExist(ctx context.Context, path string) (bool, err
 	return true, nil
 }
 
-func (fs *S3Filesystem) ReadFile(ctx context.Context, path string, writerAt io.WriterAt) error {
-	downloader := manager.NewDownloader(fs.Client)
+// download pins the object version seen by HEAD: the downloader retries the first range without If-Match, so an
+// object replaced during that retry would otherwise be read as a mix of two versions.
+func (fs *S3Filesystem) download(ctx context.Context, path string, writerAt io.WriterAt, concurrency int) (int64, error) {
+	head, err := fs.Client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: &fs.BucketName,
+		Key:    &path,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("head s3 object %q: %w", path, err)
+	}
 
-	numBytes, err := downloader.Download(ctx, writerAt,
-		&s3.GetObjectInput{
-			Bucket: &fs.BucketName,
-			Key:    &path,
-		})
+	downloader := manager.NewDownloader(fs.Client, func(d *manager.Downloader) {
+		d.Concurrency = concurrency
+	})
+
+	return downloader.Download(ctx, writerAt, &s3.GetObjectInput{
+		Bucket:  &fs.BucketName,
+		Key:     &path,
+		IfMatch: head.ETag,
+	})
+}
+
+func (fs *S3Filesystem) ReadFile(ctx context.Context, path string, writerAt io.WriterAt) error {
+	numBytes, err := fs.download(ctx, path, writerAt, manager.DefaultDownloadConcurrency)
 	if err != nil {
 		return fmt.Errorf("unable to download item %q: %w", path, err)
 	}
@@ -154,16 +170,7 @@ func (w *sequentialWriterAt) WriteAt(p []byte, offset int64) (int, error) {
 }
 
 func (fs *S3Filesystem) ReadFileStream(ctx context.Context, path string, writer io.Writer) error {
-	downloader := manager.NewDownloader(fs.Client, func(d *manager.Downloader) {
-		d.Concurrency = 1
-	})
-	writerAt := &sequentialWriterAt{Writer: writer}
-
-	numBytes, err := downloader.Download(ctx, writerAt,
-		&s3.GetObjectInput{
-			Bucket: &fs.BucketName,
-			Key:    &path,
-		})
+	numBytes, err := fs.download(ctx, path, &sequentialWriterAt{Writer: writer}, 1)
 	if err != nil {
 		return fmt.Errorf("unable to download item %q: %w", path, err)
 	}
@@ -174,15 +181,9 @@ func (fs *S3Filesystem) ReadFileStream(ctx context.Context, path string, writer 
 }
 
 func (fs *S3Filesystem) ReadFileBytes(ctx context.Context, path string) ([]byte, error) {
-	downloader := manager.NewDownloader(fs.Client)
-
 	buf := manager.NewWriteAtBuffer([]byte{})
 
-	numBytes, err := downloader.Download(ctx, buf,
-		&s3.GetObjectInput{
-			Bucket: &fs.BucketName,
-			Key:    &path,
-		})
+	numBytes, err := fs.download(ctx, path, buf, manager.DefaultDownloadConcurrency)
 	if err != nil {
 		return nil, fmt.Errorf("unable to download item %q: %w", path, err)
 	}

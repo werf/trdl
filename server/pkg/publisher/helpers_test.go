@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strconv"
@@ -144,11 +145,13 @@ type fakeS3Request struct {
 }
 
 type fakeS3 struct {
-	mu              sync.Mutex
-	requests        []fakeS3Request
-	objects         map[string][]byte
-	parts           map[int][]byte
-	interruptedGets int
+	mu                    sync.Mutex
+	requests              []fakeS3Request
+	objects               map[string][]byte
+	parts                 map[int][]byte
+	interruptedGets       int
+	replaceAfterInterrupt []byte
+	failingParts          bool
 }
 
 func newFakeS3() *fakeS3 {
@@ -181,11 +184,15 @@ func (f *fakeS3) Do(req *http.Request) (*http.Response, error) {
 			return fakeS3Response(req, http.StatusNotFound, header, nil), nil
 		}
 		header.Set("Content-Length", strconv.Itoa(len(data)))
+		header.Set("ETag", fakeS3ETag(data))
 		return fakeS3Response(req, http.StatusOK, header, nil), nil
 	case req.Method == http.MethodGet:
 		data, exists := f.objects[key]
 		if !exists {
 			return fakeS3Response(req, http.StatusNotFound, header, []byte("<Error><Code>NoSuchKey</Code></Error>")), nil
+		}
+		if ifMatch := req.Header.Get("If-Match"); ifMatch != "" && ifMatch != fakeS3ETag(data) {
+			return fakeS3Response(req, http.StatusPreconditionFailed, header, []byte("<Error><Code>PreconditionFailed</Code></Error>")), nil
 		}
 		var start, end int
 		if _, err := fmt.Sscanf(req.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil {
@@ -193,16 +200,21 @@ func (f *fakeS3) Do(req *http.Request) (*http.Response, error) {
 		}
 		end = min(end, len(data)-1)
 		header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
-		header.Set("ETag", `"etag"`)
+		header.Set("ETag", fakeS3ETag(data))
 		chunk := data[start : end+1]
 		if f.interruptedGets > 0 {
 			f.interruptedGets--
+			if f.replaceAfterInterrupt != nil {
+				f.objects[key] = f.replaceAfterInterrupt
+			}
 			response := fakeS3Response(req, http.StatusPartialContent, header, nil)
 			response.ContentLength = int64(len(chunk))
-			response.Body = io.NopCloser(io.MultiReader(bytes.NewReader(chunk[:len(chunk)/2]), errorReader{io.ErrUnexpectedEOF}))
+			response.Body = io.NopCloser(struct{ io.Reader }{io.MultiReader(bytes.NewReader(chunk[:len(chunk)/2]), errorReader{io.ErrUnexpectedEOF})})
 			return response, nil
 		}
 		return fakeS3Response(req, http.StatusPartialContent, header, chunk), nil
+	case req.Method == http.MethodPut && query.Has("uploadId") && f.failingParts:
+		return fakeS3Response(req, http.StatusBadRequest, header, []byte("<Error><Code>InvalidRequest</Code></Error>")), nil
 	case req.Method == http.MethodPut && query.Has("uploadId"):
 		partNumber, err := strconv.Atoi(query.Get("partNumber"))
 		if err != nil {
@@ -244,11 +256,16 @@ func (f *fakeS3) Requests() []fakeS3Request {
 	return append([]fakeS3Request(nil), f.requests...)
 }
 
+func fakeS3ETag(data []byte) string {
+	sum := md5.Sum(data)
+	return fmt.Sprintf(`"%x"`, sum)
+}
+
 func fakeS3Response(req *http.Request, statusCode int, header http.Header, body []byte) *http.Response {
 	return &http.Response{
 		StatusCode:    statusCode,
 		Header:        header,
-		Body:          io.NopCloser(bytes.NewReader(body)),
+		Body:          io.NopCloser(struct{ io.Reader }{bytes.NewReader(body)}),
 		ContentLength: int64(len(body)),
 		Request:       req,
 	}
@@ -288,4 +305,18 @@ func newTestS3Filesystem(endpoint string, httpClient s3.HTTPClient) *S3Filesyste
 		o.HTTPClient = httpClient
 	})
 	return fs
+}
+
+func randomBytes(size int) []byte {
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(rand.N(256))
+	}
+	return data
+}
+
+func requestsWithMethod(requests []fakeS3Request, method string) []fakeS3Request {
+	return lo.Filter(requests, func(r fakeS3Request, _ int) bool {
+		return r.Request.Method == method
+	})
 }

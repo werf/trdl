@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/pem"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,23 +55,42 @@ var _ = Describe("S3Filesystem", func() {
 	})
 
 	It("should not duplicate data when a streamed read retries a response body that broke off", func() {
-		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+		data := randomBytes(11 * 1024 * 1024)
+		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = data
 		fake.interruptedGets = 1
 
 		var buf bytes.Buffer
 		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", &buf)).To(Succeed())
 
-		Expect(buf.String()).To(Equal("abcdef"))
-		Expect(fake.Requests()).To(HaveLen(2), "the downloader retries the broken body")
+		Expect(contentMD5(buf.Bytes())).To(Equal(contentMD5(data)), "streamed data differs from the stored object")
+		Expect(requestsWithMethod(fake.Requests(), http.MethodGet)).To(HaveLen(4), "three ranges and one retry")
 		expectRequestsAcceptedByS3CompatibleStorages()
+	})
+
+	It("should fail a read instead of mixing two versions of an object replaced during a retry", func() {
+		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+		fake.interruptedGets = 1
+		fake.replaceAfterInterrupt = []byte("UVWXYZ")
+
+		var buf bytes.Buffer
+		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", &buf)).To(MatchError(ContainSubstring("PreconditionFailed")))
+		Expect(buf.String()).To(Equal("abc"))
+
+		_, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
+		Expect(err).To(Succeed(), "a read that starts after the overwrite sees the new version")
+	})
+
+	It("should abort a multipart upload that fails", func() {
+		fake.failingParts = true
+
+		Expect(fs.WriteFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", struct{ io.Reader }{bytes.NewReader(randomBytes(11 * 1024 * 1024))})).To(MatchError(ContainSubstring("InvalidRequest")))
+
+		Expect(requestsWithMethod(fake.Requests(), http.MethodDelete)).To(HaveLen(1))
 	})
 
 	DescribeTable("should upload a stream that cannot seek with requests S3-compatible storages accept",
 		func(size, expectedParts int) {
-			data := make([]byte, size)
-			for i := range data {
-				data[i] = byte(rand.N(256))
-			}
+			data := randomBytes(size)
 
 			Expect(fs.WriteFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", struct{ io.Reader }{bytes.NewReader(data)})).To(Succeed())
 
