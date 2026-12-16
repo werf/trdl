@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/go-hclog"
+	"github.com/hashicorp/vault/sdk/logical"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -151,12 +152,12 @@ var _ = Describe("s3OptionsWithEnvironment", func() {
 		Expect(exists).To(BeFalse())
 	})
 
-	It("should fail when AWS_CA_BUNDLE holds no certificates", func() {
+	It("should fail to open a repository when AWS_CA_BUNDLE holds no certificates", func() {
 		caBundlePath := filepath.Join(GinkgoT().TempDir(), "ca.pem")
 		Expect(os.WriteFile(caBundlePath, []byte("not a certificate"), 0o600)).To(Succeed())
 		GinkgoT().Setenv("AWS_CA_BUNDLE", caBundlePath)
 
-		_, err := s3OptionsWithEnvironment(S3Options{})
+		_, err := NewPublisher(hclog.NewNullLogger()).GetRepository(context.Background(), &logical.InmemStorage{}, RepositoryOptions{})
 		Expect(err).To(MatchError(ContainSubstring("no PEM certificates found")))
 	})
 })
