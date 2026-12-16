@@ -118,7 +118,8 @@ func (fs *S3Filesystem) IsFileExist(ctx context.Context, path string) (bool, err
 }
 
 // download pins the object version seen by HEAD: the downloader retries the first range without If-Match, so an
-// object replaced during that retry would otherwise be read as a mix of two versions.
+// object replaced during that retry would otherwise be read as a mix of two versions. It also fails when the ranges
+// add up to fewer bytes than HEAD reported, as when a retried range ends early without an error.
 func (fs *S3Filesystem) download(ctx context.Context, path string, writerAt io.WriterAt, concurrency int) (int64, error) {
 	head, err := fs.Client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: &fs.BucketName,
@@ -127,16 +128,27 @@ func (fs *S3Filesystem) download(ctx context.Context, path string, writerAt io.W
 	if err != nil {
 		return 0, fmt.Errorf("head s3 object %q: %w", path, err)
 	}
+	if aws.ToString(head.ETag) == "" {
+		return 0, fmt.Errorf("head s3 object %q: no ETag to pin the object version", path)
+	}
 
 	downloader := manager.NewDownloader(fs.Client, func(d *manager.Downloader) {
 		d.Concurrency = concurrency
 	})
 
-	return downloader.Download(ctx, writerAt, &s3.GetObjectInput{
+	numBytes, err := downloader.Download(ctx, writerAt, &s3.GetObjectInput{
 		Bucket:  &fs.BucketName,
 		Key:     &path,
 		IfMatch: head.ETag,
 	})
+	if err != nil {
+		return numBytes, err
+	}
+	if size := aws.ToInt64(head.ContentLength); numBytes != size {
+		return numBytes, fmt.Errorf("read %d bytes of s3 object %q, HEAD reported %d", numBytes, path, size)
+	}
+
+	return numBytes, nil
 }
 
 func (fs *S3Filesystem) ReadFile(ctx context.Context, path string, writerAt io.WriterAt) error {

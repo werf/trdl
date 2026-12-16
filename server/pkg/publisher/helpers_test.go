@@ -151,6 +151,8 @@ type fakeS3 struct {
 	parts                 map[int][]byte
 	interruptedGets       int
 	replaceAfterInterrupt []byte
+	shortRetries          bool
+	headWithoutETag       bool
 	failingParts          bool
 }
 
@@ -184,7 +186,9 @@ func (f *fakeS3) Do(req *http.Request) (*http.Response, error) {
 			return fakeS3Response(req, http.StatusNotFound, header, nil), nil
 		}
 		header.Set("Content-Length", strconv.Itoa(len(data)))
-		header.Set("ETag", fakeS3ETag(data))
+		if !f.headWithoutETag {
+			header.Set("ETag", fakeS3ETag(data))
+		}
 		return fakeS3Response(req, http.StatusOK, header, nil), nil
 	case req.Method == http.MethodGet:
 		data, exists := f.objects[key]
@@ -211,6 +215,9 @@ func (f *fakeS3) Do(req *http.Request) (*http.Response, error) {
 			response.ContentLength = int64(len(chunk))
 			response.Body = io.NopCloser(struct{ io.Reader }{io.MultiReader(bytes.NewReader(chunk[:len(chunk)/2]), errorReader{io.ErrUnexpectedEOF})})
 			return response, nil
+		}
+		if f.shortRetries {
+			chunk = chunk[:len(chunk)*2/3]
 		}
 		return fakeS3Response(req, http.StatusPartialContent, header, chunk), nil
 	case req.Method == http.MethodPut && query.Has("uploadId") && f.failingParts:

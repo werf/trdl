@@ -81,6 +81,25 @@ var _ = Describe("S3Filesystem", func() {
 		Expect(err).To(Succeed(), "a read that starts after the overwrite sees the new version")
 	})
 
+	It("should fail a read when a retried range ends early", func() {
+		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+		fake.interruptedGets = 1
+		fake.shortRetries = true
+
+		var buf bytes.Buffer
+		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", &buf)).To(MatchError(ContainSubstring("read 4 bytes of s3 object")))
+		Expect(buf.String()).To(Equal("abcd"))
+	})
+
+	It("should refuse to read an object without an ETag to pin its version", func() {
+		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+		fake.headWithoutETag = true
+
+		_, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
+		Expect(err).To(MatchError(ContainSubstring("no ETag")))
+		Expect(requestsWithMethod(fake.Requests(), http.MethodGet)).To(BeEmpty())
+	})
+
 	It("should abort a multipart upload that fails", func() {
 		fake.failingParts = true
 
