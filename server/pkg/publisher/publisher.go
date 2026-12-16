@@ -13,8 +13,6 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/credentials"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/vault/sdk/logical"
 
@@ -194,14 +192,14 @@ func (publisher *Publisher) GetRepository(ctx context.Context, storage logical.S
 	publisher.mu.Lock()
 	defer publisher.mu.Unlock()
 
-	awsConfig := &aws.Config{
-		Endpoint:    aws.String(options.S3Endpoint),
-		Region:      aws.String(options.S3Region),
-		Credentials: credentials.NewStaticCredentials(options.S3AccessKeyID, options.S3SecretAccessKey, ""),
-	}
-
 	repository, err := NewRepositoryWithOptions(
-		S3Options{AwsConfig: awsConfig, BucketName: options.S3BucketName},
+		S3Options{
+			Endpoint:        options.S3Endpoint,
+			Region:          options.S3Region,
+			AccessKeyID:     options.S3AccessKeyID,
+			SecretAccessKey: options.S3SecretAccessKey,
+			BucketName:      options.S3BucketName,
+		},
 		TufRepoOptions{},
 		publisher.logger,
 	)

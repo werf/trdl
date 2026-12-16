@@ -3,54 +3,69 @@ package publisher
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/awserr"
-	"github.com/aws/aws-sdk-go/aws/session"
-	"github.com/aws/aws-sdk-go/service/s3"
-	"github.com/aws/aws-sdk-go/service/s3/s3manager"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/hashicorp/go-hclog"
 )
 
+type S3Options struct {
+	Endpoint        string
+	Region          string
+	AccessKeyID     string
+	SecretAccessKey string
+	BucketName      string
+}
+
 type S3Filesystem struct {
-	AwsConfig  *aws.Config
+	Client     *s3.Client
 	BucketName string
 
 	logger hclog.Logger
-
-	// TODO: cache opened session
 }
 
-func NewS3Filesystem(awsConfig *aws.Config, bucketName string, logger hclog.Logger) *S3Filesystem {
-	if !strings.Contains(*awsConfig.Endpoint, "s3.amazonaws.com") {
-		awsConfig.S3ForcePathStyle = new(bool)
-		*awsConfig.S3ForcePathStyle = true
+func NewS3Filesystem(options S3Options, logger hclog.Logger) *S3Filesystem {
+	endpoint := options.Endpoint
+	// aws-sdk-go v1 defaulted to https for an endpoint without a scheme; v2 requires a full URL.
+	if endpoint != "" && !strings.Contains(endpoint, "://") {
+		endpoint = "https://" + endpoint
 	}
 
-	return &S3Filesystem{AwsConfig: awsConfig, BucketName: bucketName, logger: logger}
+	awsConfig := aws.Config{
+		Region:      options.Region,
+		Credentials: credentials.NewStaticCredentialsProvider(options.AccessKeyID, options.SecretAccessKey, ""),
+		// Default request checksums are not supported by many S3-compatible storages (e.g. GCS), and aws-sdk-go v1 did not send them.
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	}
+
+	client := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		if endpoint != "" {
+			o.BaseEndpoint = aws.String(endpoint)
+		}
+		o.UsePathStyle = !strings.Contains(endpoint, "s3.amazonaws.com")
+	})
+
+	return &S3Filesystem{Client: client, BucketName: options.BucketName, logger: logger}
 }
 
 func (fs *S3Filesystem) IsFileExist(ctx context.Context, path string) (bool, error) {
-	sess, err := session.NewSession(fs.AwsConfig)
-	if err != nil {
-		return false, fmt.Errorf("error opening s3 session: %w", err)
-	}
-
-	svc := s3.New(sess)
-
-	_, err = svc.HeadObjectWithContext(ctx, &s3.HeadObjectInput{
+	_, err := fs.Client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: &fs.BucketName,
 		Key:    &path,
 	})
 	fs.logger.Debug(fmt.Sprintf("-- S3Filesystem.IsFileExist %q err=%v", path, err))
 	if err != nil {
-		if awsErr, ok := err.(awserr.Error); ok {
-			if awsErr.Code() == "NotFound" {
-				return false, nil
-			}
+		var notFound *types.NotFound
+		if errors.As(err, &notFound) {
+			return false, nil
 		}
 		return false, fmt.Errorf("error heading s3 object by key %q: %w", path, err)
 	}
@@ -59,14 +74,9 @@ func (fs *S3Filesystem) IsFileExist(ctx context.Context, path string) (bool, err
 }
 
 func (fs *S3Filesystem) ReadFile(ctx context.Context, path string, writerAt io.WriterAt) error {
-	sess, err := session.NewSession(fs.AwsConfig)
-	if err != nil {
-		return fmt.Errorf("error opening s3 session: %w", err)
-	}
+	downloader := manager.NewDownloader(fs.Client)
 
-	downloader := s3manager.NewDownloader(sess)
-
-	numBytes, err := downloader.Download(writerAt,
+	numBytes, err := downloader.Download(ctx, writerAt,
 		&s3.GetObjectInput{
 			Bucket: &fs.BucketName,
 			Key:    &path,
@@ -97,17 +107,12 @@ func (fw sequentialWriterAt) WriteAt(p []byte, offset int64) (int, error) {
 }
 
 func (fs *S3Filesystem) ReadFileStream(ctx context.Context, path string, writer io.Writer) error {
-	sess, err := session.NewSession(fs.AwsConfig)
-	if err != nil {
-		return fmt.Errorf("error opening s3 session: %w", err)
-	}
-
-	downloader := s3manager.NewDownloader(sess)
-
-	downloader.Concurrency = 1
+	downloader := manager.NewDownloader(fs.Client, func(d *manager.Downloader) {
+		d.Concurrency = 1
+	})
 	writerAt := sequentialWriterAt{Writer: writer}
 
-	numBytes, err := downloader.Download(writerAt,
+	numBytes, err := downloader.Download(ctx, writerAt,
 		&s3.GetObjectInput{
 			Bucket: &fs.BucketName,
 			Key:    &path,
@@ -122,16 +127,11 @@ func (fs *S3Filesystem) ReadFileStream(ctx context.Context, path string, writer 
 }
 
 func (fs *S3Filesystem) ReadFileBytes(ctx context.Context, path string) ([]byte, error) {
-	sess, err := session.NewSession(fs.AwsConfig)
-	if err != nil {
-		return nil, fmt.Errorf("error opening s3 session: %w", err)
-	}
+	downloader := manager.NewDownloader(fs.Client)
 
-	downloader := s3manager.NewDownloader(sess)
+	buf := manager.NewWriteAtBuffer([]byte{})
 
-	buf := aws.NewWriteAtBuffer([]byte{})
-
-	numBytes, err := downloader.Download(buf,
+	numBytes, err := downloader.Download(ctx, buf,
 		&s3.GetObjectInput{
 			Bucket: &fs.BucketName,
 			Key:    &path,
@@ -150,27 +150,21 @@ func (fs *S3Filesystem) WriteFileBytes(ctx context.Context, path string, data []
 }
 
 func (fs *S3Filesystem) WriteFileStream(ctx context.Context, path string, data io.Reader) error {
-	// TODO: cache opened session
 	cacheControl := "no-store"
 
-	sess, err := session.NewSession(fs.AwsConfig)
-	if err != nil {
-		return fmt.Errorf("error opening s3 session: %w", err)
-	}
+	uploader := manager.NewUploader(fs.Client, func(u *manager.Uploader) {
+		u.LeavePartsOnError = false
+		u.PartSize = 1024 * 1024 * 10
+	})
 
-	uploader := s3manager.NewUploader(sess)
-
-	upParams := &s3manager.UploadInput{
+	upParams := &s3.PutObjectInput{
 		Bucket:       &fs.BucketName,
 		Key:          &path,
 		Body:         data,
 		CacheControl: &cacheControl,
 	}
 
-	result, err := uploader.UploadWithContext(ctx, upParams, func(u *s3manager.Uploader) {
-		u.LeavePartsOnError = false
-		u.PartSize = 1024 * 1024 * 10
-	})
+	result, err := uploader.Upload(ctx, upParams)
 	if err != nil {
 		return fmt.Errorf("error uploading %q: %w", path, err)
 	}
