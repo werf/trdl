@@ -3,12 +3,16 @@ package publisher
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"os"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -24,6 +28,32 @@ type S3Options struct {
 	AccessKeyID     string
 	SecretAccessKey string
 	BucketName      string
+	RootCAs         *x509.CertPool
+}
+
+// s3OptionsWithEnvironment applies AWS_REGION and AWS_CA_BUNDLE the way aws-sdk-go v1 sessions did.
+func s3OptionsWithEnvironment(options S3Options) (S3Options, error) {
+	if options.Region == "" {
+		options.Region = os.Getenv("AWS_REGION")
+	}
+
+	caBundlePath := os.Getenv("AWS_CA_BUNDLE")
+	if caBundlePath == "" {
+		return options, nil
+	}
+
+	caBundle, err := os.ReadFile(caBundlePath)
+	if err != nil {
+		return S3Options{}, fmt.Errorf("read AWS_CA_BUNDLE: %w", err)
+	}
+
+	rootCAs := x509.NewCertPool()
+	if !rootCAs.AppendCertsFromPEM(caBundle) {
+		return S3Options{}, fmt.Errorf("parse AWS_CA_BUNDLE %q: no PEM certificates found", caBundlePath)
+	}
+	options.RootCAs = rootCAs
+
+	return options, nil
 }
 
 type S3Filesystem struct {
@@ -46,6 +76,11 @@ func NewS3Filesystem(options S3Options, logger hclog.Logger) *S3Filesystem {
 		// Default request checksums are not supported by many S3-compatible storages (e.g. GCS), and aws-sdk-go v1 did not send them.
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	}
+	if options.RootCAs != nil {
+		awsConfig.HTTPClient = awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
+			transport.TLSClientConfig.RootCAs = options.RootCAs
+		})
 	}
 
 	client := s3.NewFromConfig(awsConfig, func(o *s3.Options) {

@@ -3,11 +3,16 @@ package publisher
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/hashicorp/go-hclog"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -72,4 +77,56 @@ var _ = Describe("S3Filesystem", func() {
 		Entry("in a single PUT", 1024, 0),
 		Entry("in a multipart upload", 11*1024*1024, 2),
 	)
+})
+
+var _ = Describe("s3OptionsWithEnvironment", func() {
+	It("should take the region from AWS_REGION only when the repository configures none", func() {
+		GinkgoT().Setenv("AWS_REGION", "eu-test-1")
+
+		options, err := s3OptionsWithEnvironment(S3Options{})
+		Expect(err).To(Succeed())
+		Expect(options.Region).To(Equal("eu-test-1"))
+
+		options, err = s3OptionsWithEnvironment(S3Options{Region: "us-west-2"})
+		Expect(err).To(Succeed())
+		Expect(options.Region).To(Equal("us-west-2"))
+	})
+
+	It("should make the S3 client trust the certificates from AWS_CA_BUNDLE", func() {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		DeferCleanup(server.Close)
+
+		options := S3Options{
+			Endpoint:        server.URL,
+			Region:          "us-east-1",
+			AccessKeyID:     "access-key",
+			SecretAccessKey: "secret-key",
+			BucketName:      "bucket",
+		}
+
+		_, err := NewS3Filesystem(options, hclog.NewNullLogger()).IsFileExist(context.Background(), "missing")
+		Expect(err).To(MatchError(ContainSubstring("certificate")))
+
+		caBundlePath := filepath.Join(GinkgoT().TempDir(), "ca.pem")
+		Expect(os.WriteFile(caBundlePath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600)).To(Succeed())
+		GinkgoT().Setenv("AWS_CA_BUNDLE", caBundlePath)
+
+		options, err = s3OptionsWithEnvironment(options)
+		Expect(err).To(Succeed())
+
+		exists, err := NewS3Filesystem(options, hclog.NewNullLogger()).IsFileExist(context.Background(), "missing")
+		Expect(err).To(Succeed())
+		Expect(exists).To(BeFalse())
+	})
+
+	It("should fail when AWS_CA_BUNDLE holds no certificates", func() {
+		caBundlePath := filepath.Join(GinkgoT().TempDir(), "ca.pem")
+		Expect(os.WriteFile(caBundlePath, []byte("not a certificate"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("AWS_CA_BUNDLE", caBundlePath)
+
+		_, err := s3OptionsWithEnvironment(S3Options{})
+		Expect(err).To(MatchError(ContainSubstring("no PEM certificates found")))
+	})
 })

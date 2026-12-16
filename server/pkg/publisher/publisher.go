@@ -192,17 +192,18 @@ func (publisher *Publisher) GetRepository(ctx context.Context, storage logical.S
 	publisher.mu.Lock()
 	defer publisher.mu.Unlock()
 
-	repository, err := NewRepositoryWithOptions(
-		S3Options{
-			Endpoint:        options.S3Endpoint,
-			Region:          options.S3Region,
-			AccessKeyID:     options.S3AccessKeyID,
-			SecretAccessKey: options.S3SecretAccessKey,
-			BucketName:      options.S3BucketName,
-		},
-		TufRepoOptions{},
-		publisher.logger,
-	)
+	s3Options, err := s3OptionsWithEnvironment(S3Options{
+		Endpoint:        options.S3Endpoint,
+		Region:          options.S3Region,
+		AccessKeyID:     options.S3AccessKeyID,
+		SecretAccessKey: options.S3SecretAccessKey,
+		BucketName:      options.S3BucketName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("configure s3 client: %w", err)
+	}
+
+	repository, err := NewRepositoryWithOptions(s3Options, TufRepoOptions{}, publisher.logger)
 	if err != nil {
 		return nil, fmt.Errorf("error initializing publisher repository handle: %w", err)
 	}
