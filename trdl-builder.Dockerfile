@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 golang:1.25.12-bookworm@sha256:ea341baa9bd5ba6784f6d7161ace70544349a6242d54d34a0fbfd2c4d51c9d58
+FROM --platform=linux/amd64 golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
 
 RUN apt-get -y update && \
     apt-get -y install file && \
