@@ -69,7 +69,7 @@ tasks:
     cmd: docker build --platform=linux/amd64 -t {{.imageName}} -f jekyll.Dockerfile $(pwd)
 
   jekyll:run-container:
-    desc: Run jekyll/builder:3 container.
+    desc: Run Jekyll container.
     cmds:
       - mkdir -p .jekyll-cache docs/_site
       - chmod 777 .jekyll-cache docs/_site

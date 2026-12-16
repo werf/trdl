@@ -3,24 +3,21 @@ configVersion: 1
 ---
 
 image: asset
-from: jekyll/builder:3
-fromCacheVersion: 20210426
+from: ruby:3.4
+fromCacheVersion: 20261216
 shell:
   install:
-    - gem update bundler
     - cd /srv/jekyll-data/
     - echo "Install Dependencies"
     - bundle install
     - mkdir -m 0777 -p /srv/jekyll-data/_site/main /srv/jekyll-data/_site/ru
   beforeSetup:
     - cd /srv/jekyll-data/
-    - JEKYLL_ENV=production jekyll build -d /srv/jekyll-data/_site/main/ --config /srv/jekyll-data/_config.yml
-    - JEKYLL_ENV=production jekyll build -d /srv/jekyll-data/_site/ru/ --config /srv/jekyll-data/_config.yml,/srv/jekyll-data/_config_ru.yml
+    - JEKYLL_ENV=production bundle exec jekyll build -d /srv/jekyll-data/_site/main/ --config /srv/jekyll-data/_config.yml
+    - JEKYLL_ENV=production bundle exec jekyll build -d /srv/jekyll-data/_site/ru/ --config /srv/jekyll-data/_config.yml,/srv/jekyll-data/_config_ru.yml
 git:
 - add: /docs
   to: /srv/jekyll-data
-  owner: jekyll
-  group: jekyll
   excludePaths:
   - '**/werf*.yaml'
   - .werf

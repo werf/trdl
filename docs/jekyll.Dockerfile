@@ -1,11 +1,7 @@
-FROM alpine:3.22 AS certificates
+FROM ruby:3.4
 
-RUN apk add --no-cache ca-certificates
-
-FROM jekyll/builder:3
-
-COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+WORKDIR /srv/jekyll
 
 COPY Gemfile Gemfile.lock ./
 
-RUN gem install bundler -v 2.2.28 && bundle install
+RUN bundle install

@@ -72,10 +72,10 @@
 <link rel="stylesheet" type="text/css" href="//cdn.jsdelivr.net/npm/slick-carousel@1.8.1/slick/slick.css"/>
 
 <!-- Common CSS -->
-{% asset normalize.css %}
+<link rel="stylesheet" type="text/css" href="{{ '/css/normalize.css' | relative_url }}">
 
  <!-- Custom CSS -->
-{% asset main.css %}
+<link rel="stylesheet" type="text/css" href="{{ '/css/main.css' | relative_url }}">
 
 <!-- <link href="https://fonts.googleapis.com/css?family=Open+Sans:300,300i,400,400i,600,600i,700,700i,800,800i&display=swap&subset=cyrillic,cyrillic-ext" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;700&display=swap" rel="stylesheet"> -->
@@ -84,21 +84,21 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min.js"></script>
 <script type="text/javascript" src="//cdn.jsdelivr.net/npm/slick-carousel@1.8.1/slick/slick.min.js"></script>
 
-{% asset docs.css %}
+<link rel="stylesheet" type="text/css" href="{{ '/css/docs.css' | relative_url }}">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/anchor-js/4.2.2/anchor.min.js"></script>
 
-{% asset syntax.css %}
-{% asset configuration-table.css %}
-{% asset tab.css %}
+<link rel="stylesheet" type="text/css" href="{{ '/css/syntax.css' | relative_url }}">
+<link rel="stylesheet" type="text/css" href="{{ '/css/configuration-table.css' | relative_url }}">
+<link rel="stylesheet" type="text/css" href="{{ '/css/tab.css' | relative_url }}">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min.js"></script>
 <script type="text/javascript" src="//cdn.jsdelivr.net/npm/slick-carousel@1.8.1/slick/slick.min.js"></script>
 
-{% asset jquery.navgoco.min.js %}
-{% asset details.js %}
-{% asset customscripts.js %}
-{% asset toc.js %}
-{% asset tab.js %}
+<script type="text/javascript" src="{{ '/js/jquery.navgoco.min.js' | relative_url }}"></script>
+<script type="text/javascript" src="{{ '/js/details.js' | relative_url }}"></script>
+<script type="text/javascript" src="{{ '/js/customscripts.js' | relative_url }}"></script>
+<script type="text/javascript" src="{{ '/js/toc.js' | relative_url }}"></script>
+<script type="text/javascript" src="{{ '/js/tab.js' | relative_url }}"></script>
 
 <script src="https://unpkg.com/@popperjs/core@2/dist/umd/popper.min.js"></script>
 <script src="https://unpkg.com/tippy.js@6/dist/tippy-bundle.umd.js"></script>
