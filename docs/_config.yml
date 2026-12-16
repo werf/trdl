@@ -18,8 +18,9 @@ exclude:
 
 highlighter: rouge
 
-plugins:
-  - jekyll-assets
+sass:
+  style: compressed
+  sourcemap: never
 
 markdown: kramdown
 kramdown:

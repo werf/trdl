@@ -4,7 +4,7 @@
       <div class="footer__text">
         <span>Made with</span>
         <svg class="footer__heart">
-          <use xlink:href="{% asset icons/sprite.svg @path %}#heart"></use>
+          <use xlink:href="{{ '/images/icons/sprite.svg' | relative_url }}?v={{ site.time | date: '%s' }}#heart"></use>
         </svg>
         {%- if site.site_lang == "ru" %}
           <span>by <a href="https://flant.ru" target="_blank">Flant</a></span>
