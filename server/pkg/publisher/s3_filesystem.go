@@ -13,6 +13,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/hashicorp/go-hclog"
 )
 
@@ -51,6 +53,13 @@ func NewS3Filesystem(options S3Options, logger hclog.Logger) *S3Filesystem {
 			o.BaseEndpoint = aws.String(endpoint)
 		}
 		o.UsePathStyle = !strings.Contains(endpoint, "s3.amazonaws.com")
+		o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
+			// The middleware signs "Accept-Encoding: identity", which GCS rewrites before verifying the signature.
+			if _, err := stack.Finalize.Remove("DisableAcceptEncodingGzip"); err != nil {
+				return fmt.Errorf("remove accept-encoding middleware: %w", err)
+			}
+			return smithyhttp.AddContentChecksumMiddleware(stack)
+		})
 	})
 
 	return &S3Filesystem{Client: client, BucketName: options.BucketName, logger: logger}
@@ -155,6 +164,7 @@ func (fs *S3Filesystem) WriteFileStream(ctx context.Context, path string, data i
 	uploader := manager.NewUploader(fs.Client, func(u *manager.Uploader) {
 		u.LeavePartsOnError = false
 		u.PartSize = 1024 * 1024 * 10
+		u.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 	})
 
 	upParams := &s3.PutObjectInput{
