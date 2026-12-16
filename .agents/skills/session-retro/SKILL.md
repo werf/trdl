@@ -65,7 +65,7 @@ file. Extend the closest existing skill or section rather than creating a near-d
 ## 5. Apply through the repo's own conventions
 
 Harness files are versioned like code: branch and open a PR per `git-conventions` and
-`pull-request`. NEVER push to `main` or a release-please `release-v*` branch directly. A change to
+`pull-request`. NEVER push to `main` or a release-please `release-please--*` branch directly. A change to
 `Taskfile.dist.yaml`, `.golangci.yml`, or CI must be run once before it is proposed — an unverified
 check is worse than none.
 
