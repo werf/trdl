@@ -34,7 +34,7 @@ Types and scopes are defined in `CONTRIBUTING.md#conventions` — that file is t
 
 ## Before starting work
 
-- Create the topic branch BEFORE the first commit, not before the push. `main` is the trunk and `release-v*` branches are managed by release-please: a commit landed on one has to be moved by hand afterwards and its message amended along with it, and until someone asks for a PR nothing reveals it is on the wrong branch.
+- Create the topic branch BEFORE the first commit, not before the push. `main` is the trunk and `release-please--*` branches are managed by release-please: a commit landed on one has to be moved by hand afterwards and its message amended along with it, and until someone asks for a PR nothing reveals it is on the wrong branch.
 - `git fetch` and compare your base against `origin/<base>` BEFORE writing code, not at push time. A moved base can have refactored the very file you are about to edit, and the whole diff then has to be re-ported by hand during the rebase.
 
 ## Before staging
@@ -44,7 +44,7 @@ Types and scopes are defined in `CONTRIBUTING.md#conventions` — that file is t
 ## Before pushing
 
 - ALWAYS check the current branch (`git branch --show-current`) — a stale local `main` or someone else's WIP branch is easy to miss.
-- NEVER push to `main` or a release-please `release-v*` branch directly — branch from the current `origin/main` and open a PR.
+- NEVER push to `main` or a release-please `release-please--*` branch directly — branch from the current `origin/main` and open a PR.
 - When a commit carries recorded fixtures or logs, scrub every class of identifier — uuids, numeric ids, initials, avatar urls — not just names and emails. A name-only pass leaves pseudonymous ids that map back to people through internal tables, and rewriting history afterwards is the expensive path.
 - If a push is rejected, don't retry with force. Find out why the ref diverged first: `--force-with-lease` is also rejected as `stale info` when there is no remote-tracking ref for the branch (e.g. after pushing by URL) — that is a missing lease baseline, not a diverged history, and the fix is `--force-with-lease=<ref>:<sha>`.
 
