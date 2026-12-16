@@ -71,7 +71,9 @@ describe('trdl-cli.ts', function () {
       const group = 'some group'
       const result = await cli.update({ repo, group })
       expect(result).toBeUndefined()
-      expect(libExec.execOutput).toHaveBeenCalledWith(cliName, ['update', repo, group], { env: process.env })
+      expect(libExec.execOutput).toHaveBeenCalledWith(cliName, ['update', repo, group], {
+        env: process.env as Record<string, string>
+      })
     })
     it('should work with all args but w/o options', async function () {
       const repo = 'some repo'
@@ -79,7 +81,9 @@ describe('trdl-cli.ts', function () {
       const channel = 'some channel'
       const result = await cli.update({ repo, group, channel })
       expect(result).toBeUndefined()
-      expect(libExec.execOutput).toHaveBeenCalledWith(cliName, ['update', repo, group, channel], { env: process.env })
+      expect(libExec.execOutput).toHaveBeenCalledWith(cliName, ['update', repo, group, channel], {
+        env: process.env as Record<string, string>
+      })
     })
     it('should work with all args and options', async function () {
       const repo = 'some repo'
