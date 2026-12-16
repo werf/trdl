@@ -6,24 +6,18 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/aws/aws-sdk-go/aws"
 	"github.com/hashicorp/go-hclog"
 	"github.com/theupdateframework/go-tuf"
 
 	"github.com/werf/trdl/server/pkg/util"
 )
 
-type S3Options struct {
-	AwsConfig  *aws.Config
-	BucketName string
-}
-
 type TufRepoOptions struct {
 	PrivKeys TufRepoPrivKeys
 }
 
 func NewRepositoryWithOptions(s3Options S3Options, tufRepoOptions TufRepoOptions, logger hclog.Logger) (*S3Repository, error) {
-	s3fs := NewS3Filesystem(s3Options.AwsConfig, s3Options.BucketName, logger)
+	s3fs := NewS3Filesystem(s3Options, logger)
 	tufStore := NewNonAtomicTufStore(tufRepoOptions.PrivKeys, s3fs, logger)
 
 	tufRepo, err := tuf.NewRepo(tufStore)
