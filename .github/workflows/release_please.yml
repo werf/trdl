@@ -26,6 +26,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           BODY: ${{ steps.release.outputs.body }}
         run: |
+          [ -n "$BODY" ] || { echo "release-please returned no release notes" >&2; exit 1; }
           {
             echo "## Changelog"
             printf '%s\n' "$BODY" | sed -E '1{/^#+ \[/d;}'
