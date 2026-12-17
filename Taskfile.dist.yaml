@@ -61,6 +61,7 @@ tasks:
       - task: docs:lint:prettier
       - task: release:lint
       - task: actions:lint
+      - task: verify:builder:go-version
 
   build:dev:all:
     desc: "Build all dev binaries."
@@ -106,6 +107,40 @@ tasks:
         vars:
           imageName:
             sh: "echo registry-write.werf.io/trdl/builder:$(git rev-parse HEAD)"
+
+  verify:builder:go-version:
+    desc: "Verify that the builder image pinned in trdl.yaml runs the Go version go.mod requires and trdl-builder.Dockerfile pins."
+    cmds:
+      - |
+        dockerfile_go=$(sed -n 's/^FROM .*golang:\([0-9.]*\)-.*/\1/p' trdl-builder.Dockerfile)
+        if [ -z "$dockerfile_go" ]; then
+          echo "trdl-builder.Dockerfile: cannot read the Go version from the golang base image tag." >&2
+          exit 1
+        fi
+        for project in client server release; do
+          image=$(awk '/^(docker_image|dockerImage):/ {print $2}' $project/trdl.yaml)
+          required_go=$(awk '$1 == "go" {print $2}' $project/go.mod)
+          if [ -z "$required_go" ]; then
+            echo "$project/go.mod: cannot read the go directive." >&2
+            exit 1
+          fi
+          image_go=$(docker buildx imagetools inspect "$image" --format '{{"{{json .Image}}"}}' | jq -r '.config.Env[] | select(startswith("GOLANG_VERSION=")) | ltrimstr("GOLANG_VERSION=")')
+          if [ -z "$image_go" ]; then
+            echo "$project/trdl.yaml: cannot read GOLANG_VERSION of $image." >&2
+            exit 1
+          fi
+          if ! printf '%s\n%s\n' "$required_go" "$image_go" | sort -V -C; then
+            echo "$project/go.mod requires go$required_go, the builder image in $project/trdl.yaml has go$image_go." >&2
+            echo "Rebuild the builder image (task image:publish:builder) and repin trdl.yaml." >&2
+            exit 1
+          fi
+          if [ "$image_go" != "$dockerfile_go" ]; then
+            echo "trdl-builder.Dockerfile pins go$dockerfile_go, the builder image in $project/trdl.yaml has go$image_go." >&2
+            echo "Rebuild the builder image (task image:publish:builder) and repin trdl.yaml." >&2
+            exit 1
+          fi
+        done
+        echo "builder image pins go$dockerfile_go, matching trdl-builder.Dockerfile and go.mod"
 
   clean:
     desc: "Clean all temporary files and build artifacts."

@@ -1,4 +1,4 @@
-docker_image: registry.werf.io/trdl/builder:1e41d8b51496f47a3c29bd7198a017da22ddb5b6@sha256:8f68115fba0ad54b43c1c3dd61cbf8e95d3bda9cc434497342a68633cf8cf4b7
+docker_image: registry.werf.io/trdl/builder:333ec967b71180f47e76f467c7b44f1e26b5a96c@sha256:ef9b0f47544d8ef0b4717274850b015c479150250e230c67933094b00fbaac48
 commands:
   - TASK_X_REMOTE_TASKFILES=1 task --yes client:build:dist version={{ .Tag }}
   - TASK_X_REMOTE_TASKFILES=1 task --yes client:verify:dist:binaries version={{ .Tag }}
