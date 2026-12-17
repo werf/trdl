@@ -118,6 +118,14 @@ var _ = Describe("S3Filesystem", func() {
 		Entry("without a Content-Length", "Content-Length", "no Content-Length"),
 	)
 
+	It("should read an empty object", func() {
+		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte{}
+
+		data, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
+		Expect(err).To(Succeed())
+		Expect(data).To(BeEmpty())
+	})
+
 	It("should abort a multipart upload that fails", func() {
 		fake.failingParts = true
 
