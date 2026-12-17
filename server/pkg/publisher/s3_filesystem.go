@@ -131,6 +131,9 @@ func (fs *S3Filesystem) download(ctx context.Context, path string, writerAt io.W
 	if aws.ToString(head.ETag) == "" {
 		return 0, fmt.Errorf("head s3 object %q: no ETag to pin the object version", path)
 	}
+	if head.ContentLength == nil {
+		return 0, fmt.Errorf("head s3 object %q: no Content-Length to check the read against", path)
+	}
 
 	downloader := manager.NewDownloader(fs.Client, func(d *manager.Downloader) {
 		d.Concurrency = concurrency
@@ -144,8 +147,8 @@ func (fs *S3Filesystem) download(ctx context.Context, path string, writerAt io.W
 	if err != nil {
 		return numBytes, err
 	}
-	if size := aws.ToInt64(head.ContentLength); numBytes != size {
-		return numBytes, fmt.Errorf("read %d bytes of s3 object %q, HEAD reported %d", numBytes, path, size)
+	if numBytes != *head.ContentLength {
+		return numBytes, fmt.Errorf("read %d bytes of s3 object %q, HEAD reported %d", numBytes, path, *head.ContentLength)
 	}
 
 	return numBytes, nil

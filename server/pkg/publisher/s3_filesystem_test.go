@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/vault/sdk/logical"
 	. "github.com/onsi/ginkgo/v2"
@@ -34,6 +35,7 @@ var _ = Describe("S3Filesystem", func() {
 			Expect(req.URL.Scheme).To(Equal("https"), "endpoint without a scheme defaults to https")
 			Expect(req.URL.Host).To(Equal("storage.example.test"), "path-style addressing")
 			Expect(req.URL.Path).To(HavePrefix("/bucket/"), "path-style addressing")
+			Expect(signedHeaders(req)).To(ContainElement("host"), "%s %s is signed", req.Method, req.URL)
 			Expect(signedHeaders(req)).NotTo(ContainElement("accept-encoding"), "GCS rewrites Accept-Encoding before verifying the signature")
 			Expect(req.Header.Get("Content-Encoding")).NotTo(ContainSubstring("aws-chunked"))
 			Expect(req.Header.Get("X-Amz-Content-Sha256")).NotTo(HavePrefix("STREAMING-"))
@@ -68,18 +70,30 @@ var _ = Describe("S3Filesystem", func() {
 		expectRequestsAcceptedByS3CompatibleStorages()
 	})
 
-	It("should fail a read instead of mixing two versions of an object replaced during a retry", func() {
-		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
-		fake.interruptedGets = 1
-		fake.replaceAfterInterrupt = []byte("UVWXYZ")
+	DescribeTable("should fail a read instead of mixing two versions of an object replaced during a retry",
+		func(read func(*S3Filesystem, string) error) {
+			fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+			fake.interruptedGets = 1
+			fake.replaceAfterInterrupt = []byte("UVWXYZ")
 
-		var buf bytes.Buffer
-		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", &buf)).To(MatchError(ContainSubstring("PreconditionFailed")))
-		Expect(buf.String()).To(Equal("abc"))
+			Expect(read(fs, "releases/1.0.0/linux-amd64/app")).To(MatchError(ContainSubstring("PreconditionFailed")))
+			expectRequestsAcceptedByS3CompatibleStorages()
 
-		_, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
-		Expect(err).To(Succeed(), "a read that starts after the overwrite sees the new version")
-	})
+			data, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
+			Expect(err).To(Succeed())
+			Expect(string(data)).To(Equal("UVWXYZ"), "a read that starts after the overwrite sees the new version")
+		},
+		Entry("ReadFileStream", func(fs *S3Filesystem, path string) error {
+			return fs.ReadFileStream(context.Background(), path, &bytes.Buffer{})
+		}),
+		Entry("ReadFileBytes", func(fs *S3Filesystem, path string) error {
+			_, err := fs.ReadFileBytes(context.Background(), path)
+			return err
+		}),
+		Entry("ReadFile", func(fs *S3Filesystem, path string) error {
+			return fs.ReadFile(context.Background(), path, manager.NewWriteAtBuffer(nil))
+		}),
+	)
 
 	It("should fail a read when a retried range ends early", func() {
 		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
@@ -91,14 +105,18 @@ var _ = Describe("S3Filesystem", func() {
 		Expect(buf.String()).To(Equal("abcd"))
 	})
 
-	It("should refuse to read an object without an ETag to pin its version", func() {
-		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
-		fake.headWithoutETag = true
+	DescribeTable("should refuse to read an object when HEAD does not say which version and how many bytes to read",
+		func(header, expectedError string) {
+			fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = []byte("abcdef")
+			fake.headWithout = header
 
-		_, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
-		Expect(err).To(MatchError(ContainSubstring("no ETag")))
-		Expect(requestsWithMethod(fake.Requests(), http.MethodGet)).To(BeEmpty())
-	})
+			_, err := fs.ReadFileBytes(context.Background(), "releases/1.0.0/linux-amd64/app")
+			Expect(err).To(MatchError(ContainSubstring(expectedError)))
+			Expect(requestsWithMethod(fake.Requests(), http.MethodGet)).To(BeEmpty())
+		},
+		Entry("without an ETag", "ETag", "no ETag"),
+		Entry("without a Content-Length", "Content-Length", "no Content-Length"),
+	)
 
 	It("should abort a multipart upload that fails", func() {
 		fake.failingParts = true
@@ -155,6 +173,7 @@ var _ = Describe("sequentialWriterAt", func() {
 var _ = Describe("s3OptionsWithEnvironment", func() {
 	It("should take the region from AWS_REGION only when the repository configures none", func() {
 		GinkgoT().Setenv("AWS_REGION", "eu-test-1")
+		GinkgoT().Setenv("AWS_CA_BUNDLE", "")
 
 		options, err := s3OptionsWithEnvironment(S3Options{})
 		Expect(err).To(Succeed())

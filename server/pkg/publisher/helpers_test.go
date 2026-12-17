@@ -152,7 +152,7 @@ type fakeS3 struct {
 	interruptedGets       int
 	replaceAfterInterrupt []byte
 	shortRetries          bool
-	headWithoutETag       bool
+	headWithout           string // a header HEAD responses leave out
 	failingParts          bool
 }
 
@@ -186,9 +186,8 @@ func (f *fakeS3) Do(req *http.Request) (*http.Response, error) {
 			return fakeS3Response(req, http.StatusNotFound, header, nil), nil
 		}
 		header.Set("Content-Length", strconv.Itoa(len(data)))
-		if !f.headWithoutETag {
-			header.Set("ETag", fakeS3ETag(data))
-		}
+		header.Set("ETag", fakeS3ETag(data))
+		header.Del(f.headWithout)
 		return fakeS3Response(req, http.StatusOK, header, nil), nil
 	case req.Method == http.MethodGet:
 		data, exists := f.objects[key]
