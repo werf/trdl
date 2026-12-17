@@ -5,26 +5,31 @@ on:
       - main
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   release-please:
     runs-on: ubuntu-22.04
     steps:
       - name: Release
         id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
+      # Also runs when the release was created but opening the next release PR failed.
       - name: Add changelog header and installation footer to release notes
-        if: ${{ steps.release.outputs.release_created }}
+        if: ${{ !cancelled() && steps.release.outputs.release_created == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           TAG: ${{ steps.release.outputs.tag_name }}
           VERSION: ${{ steps.release.outputs.version }}
+          BODY: ${{ steps.release.outputs.body }}
         run: |
+          [ -n "$BODY" ] || { echo "release-please returned no release notes" >&2; exit 1; }
           {
             echo "## Changelog"
-            gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body | sed -E '1{/^#+ \[/d;}'
+            printf '%s\n' "$BODY" | sed -E '1{/^#+ \[/d;}'
             cat <<EOF
 
           ## Installation
@@ -53,10 +58,12 @@ jobs:
 
           For example, \`trdl\` client binary can be downloaded, verified with \`gpg\` and then installed to \`~/bin/\` on Linux with these commands:
           \`\`\`shell
-          curl -sSLO "https://tuf.trdl.dev/targets/releases/$VERSION/linux-amd64/bin/trdl" -O "https://tuf.trdl.dev/targets/signatures/$VERSION/linux-amd64/bin/trdl.sig"
-          curl -sSL https://trdl.dev/trdl-client.asc | gpg --import
-          gpg --verify trdl.sig trdl
-          install -D trdl ~/bin/trdl
+          curl -fsSLO "https://tuf.trdl.dev/targets/releases/$VERSION/linux-amd64/bin/trdl" &&
+            curl -fsSLO "https://tuf.trdl.dev/targets/signatures/$VERSION/linux-amd64/bin/trdl.sig" &&
+            curl -fsSLO https://trdl.dev/trdl-client.asc &&
+            gpg --import trdl-client.asc &&
+            gpg --verify trdl.sig trdl &&
+            install -D trdl ~/bin/trdl
           \`\`\`
           EOF
           } > notes.md
