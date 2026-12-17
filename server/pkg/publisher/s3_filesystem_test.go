@@ -40,8 +40,8 @@ var _ = Describe("S3Filesystem", func() {
 			for name := range req.Header {
 				Expect(strings.ToLower(name)).NotTo(Or(HavePrefix("x-amz-checksum"), Equal("x-amz-trailer"), Equal("x-amz-sdk-checksum-algorithm")))
 			}
-			if req.Method == http.MethodPut {
-				Expect(req.Header.Get("Content-Md5")).To(Equal(contentMD5(r.Body)))
+			if len(r.Body) > 0 {
+				Expect(req.Header.Get("Content-Md5")).To(Equal(contentMD5(r.Body)), "%s %s", req.Method, req.URL)
 				Expect(signedHeaders(req)).To(ContainElement("content-md5"))
 			}
 		}
@@ -106,13 +106,21 @@ var _ = Describe("S3Filesystem", func() {
 		Expect(fs.WriteFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", struct{ io.Reader }{bytes.NewReader(randomBytes(11 * 1024 * 1024))})).To(MatchError(ContainSubstring("InvalidRequest")))
 
 		Expect(requestsWithMethod(fake.Requests(), http.MethodDelete)).To(HaveLen(1))
+		expectRequestsAcceptedByS3CompatibleStorages()
 	})
 
-	DescribeTable("should upload a stream that cannot seek with requests S3-compatible storages accept",
-		func(size, expectedParts int) {
+	writeStream := func(fs *S3Filesystem, path string, data []byte) error {
+		return fs.WriteFileStream(context.Background(), path, struct{ io.Reader }{bytes.NewReader(data)})
+	}
+	writeBytes := func(fs *S3Filesystem, path string, data []byte) error {
+		return fs.WriteFileBytes(context.Background(), path, data)
+	}
+
+	DescribeTable("should upload with requests S3-compatible storages accept",
+		func(write func(*S3Filesystem, string, []byte) error, size, expectedParts int) {
 			data := randomBytes(size)
 
-			Expect(fs.WriteFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", struct{ io.Reader }{bytes.NewReader(data)})).To(Succeed())
+			Expect(write(fs, "releases/1.0.0/linux-amd64/app", data)).To(Succeed())
 
 			Expect(contentMD5(fake.objects["bucket/releases/1.0.0/linux-amd64/app"])).To(Equal(contentMD5(data)), "stored object differs from the uploaded data")
 			parts := 0
@@ -124,9 +132,24 @@ var _ = Describe("S3Filesystem", func() {
 			Expect(parts).To(Equal(expectedParts))
 			expectRequestsAcceptedByS3CompatibleStorages()
 		},
-		Entry("in a single PUT", 1024, 0),
-		Entry("in a multipart upload", 11*1024*1024, 2),
+		Entry("a stream that cannot seek in a single PUT", writeStream, 1024, 0),
+		Entry("a stream that cannot seek in a multipart upload", writeStream, 11*1024*1024, 2),
+		Entry("bytes in a single PUT", writeBytes, 1024, 0),
+		Entry("bytes in a multipart upload", writeBytes, 11*1024*1024, 2),
 	)
+})
+
+var _ = Describe("sequentialWriterAt", func() {
+	It("should skip bytes already written and refuse a write past them", func() {
+		var buf bytes.Buffer
+		w := &sequentialWriterAt{Writer: &buf}
+
+		Expect(w.WriteAt([]byte("abc"), 0)).To(Equal(3))
+		Expect(w.WriteAt([]byte("bcde"), 1)).To(Equal(4))
+		_, err := w.WriteAt([]byte("g"), 6)
+		Expect(err).To(MatchError(ContainSubstring("writes must be sequential")))
+		Expect(buf.String()).To(Equal("abcde"))
+	})
 })
 
 var _ = Describe("s3OptionsWithEnvironment", func() {
@@ -171,12 +194,42 @@ var _ = Describe("s3OptionsWithEnvironment", func() {
 		Expect(exists).To(BeFalse())
 	})
 
-	It("should fail to open a repository when AWS_CA_BUNDLE holds no certificates", func() {
-		caBundlePath := filepath.Join(GinkgoT().TempDir(), "ca.pem")
-		Expect(os.WriteFile(caBundlePath, []byte("not a certificate"), 0o600)).To(Succeed())
-		GinkgoT().Setenv("AWS_CA_BUNDLE", caBundlePath)
+	It("should open a repository through an endpoint trusted by AWS_CA_BUNDLE in the region from AWS_REGION", func() {
+		var regions []string
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			regions = append(regions, strings.Split(r.Header.Get("Authorization"), "/")[2])
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		DeferCleanup(server.Close)
 
-		_, err := NewPublisher(hclog.NewNullLogger()).GetRepository(context.Background(), &logical.InmemStorage{}, RepositoryOptions{})
-		Expect(err).To(MatchError(ContainSubstring("no PEM certificates found")))
+		caBundlePath := filepath.Join(GinkgoT().TempDir(), "ca.pem")
+		Expect(os.WriteFile(caBundlePath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600)).To(Succeed())
+		GinkgoT().Setenv("AWS_CA_BUNDLE", caBundlePath)
+		GinkgoT().Setenv("AWS_REGION", "eu-test-1")
+
+		_, err := NewPublisher(hclog.NewNullLogger()).GetRepository(context.Background(), &logical.InmemStorage{}, RepositoryOptions{
+			S3Endpoint:        server.URL,
+			S3AccessKeyID:     "access-key",
+			S3SecretAccessKey: "secret-key",
+			S3BucketName:      "bucket",
+		})
+		Expect(err).To(MatchError(ErrUninitializedRepositoryKeys), "the repository opened; only the TUF keys are missing")
+		Expect(regions).NotTo(BeEmpty())
+		Expect(regions).To(HaveEach("eu-test-1"))
 	})
+
+	DescribeTable("should fail to open a repository when AWS_CA_BUNDLE is unusable",
+		func(content []byte, expectedError string) {
+			caBundlePath := filepath.Join(GinkgoT().TempDir(), "ca.pem")
+			if content != nil {
+				Expect(os.WriteFile(caBundlePath, content, 0o600)).To(Succeed())
+			}
+			GinkgoT().Setenv("AWS_CA_BUNDLE", caBundlePath)
+
+			_, err := NewPublisher(hclog.NewNullLogger()).GetRepository(context.Background(), &logical.InmemStorage{}, RepositoryOptions{})
+			Expect(err).To(MatchError(ContainSubstring(expectedError)))
+		},
+		Entry("a file without certificates", []byte("not a certificate"), "no PEM certificates found"),
+		Entry("a missing file", nil, "read AWS_CA_BUNDLE"),
+	)
 })
