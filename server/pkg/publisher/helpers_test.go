@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -287,6 +288,18 @@ type slowWriter struct {
 
 func (w slowWriter) Write(p []byte) (int, error) {
 	time.Sleep(time.Millisecond)
+	return w.Writer.Write(p)
+}
+
+// nonEmptyWriter fails empty writes, which some writers, such as an io.Pipe read through bufio, treat as no progress.
+type nonEmptyWriter struct {
+	io.Writer
+}
+
+func (w nonEmptyWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, errors.New("empty write")
+	}
 	return w.Writer.Write(p)
 }
 

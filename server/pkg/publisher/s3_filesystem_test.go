@@ -169,9 +169,10 @@ var _ = Describe("S3Filesystem", func() {
 var _ = Describe("sequentialWriterAt", func() {
 	It("should skip bytes already written and refuse a write past them", func() {
 		var buf bytes.Buffer
-		w := &sequentialWriterAt{Writer: &buf}
+		w := &sequentialWriterAt{Writer: nonEmptyWriter{&buf}}
 
 		Expect(w.WriteAt([]byte("abc"), 0)).To(Equal(3))
+		Expect(w.WriteAt([]byte("ab"), 0)).To(Equal(2), "a chunk written before is skipped without an empty write")
 		Expect(w.WriteAt([]byte("bcde"), 1)).To(Equal(4))
 		_, err := w.WriteAt([]byte("g"), 6)
 		Expect(err).To(MatchError(ContainSubstring("writes must be sequential")))

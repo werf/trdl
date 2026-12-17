@@ -177,7 +177,10 @@ func (w *sequentialWriterAt) WriteAt(p []byte, offset int64) (int, error) {
 		return 0, fmt.Errorf("write at offset %d after %d written bytes: writes must be sequential", offset, w.written)
 	}
 
-	skip := min(w.written-offset, int64(len(p)))
+	skip := w.written - offset
+	if skip >= int64(len(p)) {
+		return len(p), nil
+	}
 	n, err := w.Writer.Write(p[skip:])
 	w.written += int64(n)
 
