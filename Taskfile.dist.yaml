@@ -113,9 +113,17 @@ tasks:
     cmds:
       - |
         dockerfile_go=$(sed -n 's/^FROM .*golang:\([0-9.]*\)-.*/\1/p' trdl-builder.Dockerfile)
+        if [ -z "$dockerfile_go" ]; then
+          echo "trdl-builder.Dockerfile: cannot read the Go version from the golang base image tag." >&2
+          exit 1
+        fi
         for project in client server release; do
           image=$(awk '/^(docker_image|dockerImage):/ {print $2}' $project/trdl.yaml)
-          required_go=$(awk '/^go / {print $2}' $project/go.mod)
+          required_go=$(awk '$1 == "go" {print $2}' $project/go.mod)
+          if [ -z "$required_go" ]; then
+            echo "$project/go.mod: cannot read the go directive." >&2
+            exit 1
+          fi
           image_go=$(docker buildx imagetools inspect "$image" --format '{{"{{json .Image}}"}}' | jq -r '.config.Env[] | select(startswith("GOLANG_VERSION=")) | ltrimstr("GOLANG_VERSION=")')
           if [ -z "$image_go" ]; then
             echo "$project/trdl.yaml: cannot read GOLANG_VERSION of $image." >&2
