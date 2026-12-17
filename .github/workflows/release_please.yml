@@ -59,7 +59,8 @@ jobs:
           \`\`\`shell
           curl -fsSLO "https://tuf.trdl.dev/targets/releases/$VERSION/linux-amd64/bin/trdl" &&
             curl -fsSLO "https://tuf.trdl.dev/targets/signatures/$VERSION/linux-amd64/bin/trdl.sig" &&
-            curl -fsSL https://trdl.dev/trdl-client.asc | gpg --import &&
+            curl -fsSLO https://trdl.dev/trdl-client.asc &&
+            gpg --import trdl-client.asc &&
             gpg --verify trdl.sig trdl &&
             install -D trdl ~/bin/trdl
           \`\`\`
