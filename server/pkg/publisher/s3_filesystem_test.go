@@ -173,6 +173,7 @@ var _ = Describe("sequentialWriterAt", func() {
 
 		Expect(w.WriteAt([]byte("abc"), 0)).To(Equal(3))
 		Expect(w.WriteAt([]byte("ab"), 0)).To(Equal(2), "a chunk written before is skipped without an empty write")
+		Expect(w.WriteAt([]byte("abc"), 0)).To(Equal(3), "so is a chunk that ends exactly where the written bytes end")
 		Expect(w.WriteAt([]byte("bcde"), 1)).To(Equal(4))
 		_, err := w.WriteAt([]byte("g"), 6)
 		Expect(err).To(MatchError(ContainSubstring("writes must be sequential")))
