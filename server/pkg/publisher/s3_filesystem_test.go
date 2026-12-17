@@ -62,8 +62,9 @@ var _ = Describe("S3Filesystem", func() {
 		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = data
 		fake.interruptedGets = 1
 
+		// A slow writer lets parallel ranges, which the streamed read must not use, arrive out of order.
 		var buf bytes.Buffer
-		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", &buf)).To(Succeed())
+		Expect(fs.ReadFileStream(context.Background(), "releases/1.0.0/linux-amd64/app", slowWriter{&buf})).To(Succeed())
 
 		Expect(contentMD5(buf.Bytes())).To(Equal(contentMD5(data)), "streamed data differs from the stored object")
 		Expect(requestsWithMethod(fake.Requests(), http.MethodGet)).To(HaveLen(4), "three ranges and one retry")

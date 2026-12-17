@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/hashicorp/go-hclog"
@@ -197,6 +198,9 @@ func (f *fakeS3) Do(req *http.Request) (*http.Response, error) {
 		if ifMatch := req.Header.Get("If-Match"); ifMatch != "" && ifMatch != fakeS3ETag(data) {
 			return fakeS3Response(req, http.StatusPreconditionFailed, header, []byte("<Error><Code>PreconditionFailed</Code></Error>")), nil
 		}
+		if len(data) == 0 {
+			return fakeS3Response(req, http.StatusRequestedRangeNotSatisfiable, header, []byte("<Error><Code>InvalidRange</Code></Error>")), nil
+		}
 		var start, end int
 		if _, err := fmt.Sscanf(req.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil {
 			return nil, fmt.Errorf("parse range %q: %w", req.Header.Get("Range"), err)
@@ -275,6 +279,15 @@ func fakeS3Response(req *http.Request, statusCode int, header http.Header, body 
 		ContentLength: int64(len(body)),
 		Request:       req,
 	}
+}
+
+type slowWriter struct {
+	io.Writer
+}
+
+func (w slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(time.Millisecond)
+	return w.Writer.Write(p)
 }
 
 type errorReader struct {
