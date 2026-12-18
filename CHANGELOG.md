@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.15.0](https://github.com/werf/trdl/compare/v0.14.2...v0.15.0) (2026-12-18)
+
+
+### Features
+
+* **server:** refuse to overwrite an existing release ([#438](https://github.com/werf/trdl/issues/438)) ([719fd5e](https://github.com/werf/trdl/commit/719fd5e4a8f5357e98b0643a19f966e97c206025))
+
+
+### Bug Fixes
+
+* **server:** publish to GCS again and keep retried S3 reads intact ([#454](https://github.com/werf/trdl/issues/454)) ([e716a3e](https://github.com/werf/trdl/commit/e716a3e013fd6b0f0ed26b859460162ec3c23920))
+* **server:** retry failed S3 requests as many times as before ([#457](https://github.com/werf/trdl/issues/457)) ([5b8120a](https://github.com/werf/trdl/commit/5b8120af0dc88643a70e1b7ea6ccf041fedbae3f))
+* **server:** stop a duplicated trusted PGP key from faking a quorum ([#439](https://github.com/werf/trdl/issues/439)) ([b84c1c8](https://github.com/werf/trdl/commit/b84c1c8e7f4b4c04f278d209aedfd6fd2d22fca4))
+
 ### [0.14.2](https://www.github.com/werf/trdl/compare/v0.14.1...v0.14.2) (2026-12-02)
 
 
