@@ -73,6 +73,8 @@ func NewS3Filesystem(options S3Options, logger hclog.Logger) *S3Filesystem {
 	awsConfig := aws.Config{
 		Region:      options.Region,
 		Credentials: credentials.NewStaticCredentialsProvider(options.AccessKeyID, options.SecretAccessKey, ""),
+		// aws-sdk-go v1 retried a failed request 3 times; v2 makes 3 attempts in total by default.
+		RetryMaxAttempts: 4,
 		// Default request checksums are not supported by many S3-compatible storages (e.g. GCS), and aws-sdk-go v1 did not send them.
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
