@@ -14,6 +14,9 @@ on:
 env:
   TASK_X_REMOTE_TASKFILES: 1
 
+permissions:
+  contents: read
+
 jobs:
   check_links:
     name: Links checker
@@ -46,6 +49,8 @@ jobs:
     name: Notification
     if: always()
     needs: check_links
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

@@ -5,6 +5,9 @@ on: [push]
 env:
   TASK_X_REMOTE_TASKFILES: 1
 
+permissions:
+  contents: read
+
 jobs:
   test-unit:
     runs-on: ubuntu-22.04

@@ -7,11 +7,17 @@ on:
 env:
   WERF_REPO: "ghcr.io/${{ github.repository_owner }}/trdl"
 
+permissions:
+  contents: read
+
 jobs:
   converge:
     name: Converge to Test
     runs-on: prod-github-runner-0
     if: github.event.label.name == 'test docs' || contains( github.event.pull_request.labels.*.name, 'test docs' )
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
