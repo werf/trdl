@@ -3,6 +3,9 @@ on:
   create:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   release:
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -51,6 +54,8 @@ jobs:
     name: Notification
     if: always() && startsWith(github.ref, 'refs/tags/v')
     needs: release
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

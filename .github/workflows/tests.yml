@@ -18,6 +18,9 @@ on:
 env:
   TASK_X_REMOTE_TASKFILES: 1
 
+permissions:
+  contents: read
+
 jobs:
   unit_server:
     name: Tests
@@ -409,6 +412,8 @@ jobs:
       - e2e_buildx_config
       - e2e_buildkitd_driver_forwarding
       - upload_coverage
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

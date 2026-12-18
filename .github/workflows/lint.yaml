@@ -16,6 +16,10 @@ on:
 
 env:
   TASK_X_REMOTE_TASKFILES: 1
+
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-22.04
@@ -45,6 +49,8 @@ jobs:
       - lint
     name: Notification
     if: always()
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

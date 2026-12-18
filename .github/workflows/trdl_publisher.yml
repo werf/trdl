@@ -7,6 +7,9 @@ on:
       - "**/trdl_channels.yaml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     name: Publish release channels using trdl server
@@ -51,6 +54,8 @@ jobs:
     name: Notification
     if: always()
     needs: publish
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

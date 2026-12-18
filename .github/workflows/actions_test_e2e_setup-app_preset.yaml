@@ -2,6 +2,9 @@ name: Actions. Test e2e setup-app preset
 
 on: [push]
 
+permissions:
+  contents: read
+
 jobs:
   test-e2e-setup-app-preset:
     runs-on: ubuntu-22.04
