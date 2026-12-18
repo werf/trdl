@@ -57,6 +57,28 @@ var _ = Describe("S3Filesystem", func() {
 		expectRequestsAcceptedByS3CompatibleStorages()
 	})
 
+	It("should retry a request 3 times", func() {
+		requests := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			if requests <= 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+		}))
+		DeferCleanup(server.Close)
+
+		exists, err := NewS3Filesystem(S3Options{
+			Endpoint:        server.URL,
+			Region:          "us-east-1",
+			AccessKeyID:     "access-key",
+			SecretAccessKey: "secret-key",
+			BucketName:      "bucket",
+		}, hclog.NewNullLogger()).IsFileExist(context.Background(), "root.json")
+		Expect(err).To(Succeed())
+		Expect(exists).To(BeTrue())
+		Expect(requests).To(Equal(4))
+	})
+
 	It("should not duplicate data when a streamed read retries a response body that broke off", func() {
 		data := randomBytes(11 * 1024 * 1024)
 		fake.objects["bucket/releases/1.0.0/linux-amd64/app"] = data
